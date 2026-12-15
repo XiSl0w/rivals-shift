@@ -148,7 +148,7 @@ function number(value: unknown): number | undefined {
 
 function text(value: unknown): string { return value == null ? '' : String(value).trim(); }
 
-function rankName(level?: number): string {
+export function rankName(level?: number): string {
   if (!level || level < 1) return 'Unranked';
   const tiers = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Grandmaster', 'Celestial'];
   if (level <= 21) return `${tiers[Math.floor((level - 1) / 3)]} ${3 - ((level - 1) % 3)}`;
@@ -195,7 +195,7 @@ function elapsedTime(value: unknown): string | undefined {
   return `${minutes}:${String(elapsed % 60).padStart(2, '0')}`;
 }
 
-function liveRankScore(score?: number, level?: number): number | undefined {
+export function liveRankScore(score?: number, level?: number): number | undefined {
   if (score == null || level == null) return undefined;
   if (level < 22) {
     const divisionFloor = 5_100 - (22 - level) * 100;

@@ -8,9 +8,9 @@ export type SteamAccount = {
   remembered: boolean;
 };
 
-export type RivalsDataMode = 'extension' | 'api';
+export type RivalsDataMode = 'extension' | 'api' | 'rivalsvision';
 
-export type PlayerPresence = 'online' | 'in-team' | 'in-game' | 'away' | 'offline';
+export type PlayerPresence = 'online' | 'in-team' | 'in-game' | 'away' | 'offline' | 'unknown';
 
 export type TrackedPlayer = {
   uid: string;

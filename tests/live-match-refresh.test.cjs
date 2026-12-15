@@ -33,12 +33,14 @@ test('post-match lookup is opt-in and polls selected players every five seconds'
   assert.match(source, /Look up selected/);
 });
 
-test('live-game hotkey polls until a match is found or the stop control is used', () => {
+test('Live-game hotkey refreshes the active Steam session and respects the selected provider', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const source = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'App.tsx'), 'utf8');
-  assert.match(source, /api\.onQuickAccess\([\s\S]*setLiveSearchActive\(true\)/);
-  assert.match(source, /if \(!liveSearchActive \|\| checkingLiveMatch \|\| !currentSession\) return/);
+  assert.match(source, /api\.onQuickAccess\([\s\S]*api\.listAccounts\(\)[\s\S]*setSnapshot\(steam\);\s*startLiveSearch\(\)/);
+  assert.match(source, /if \(!liveSearchActive \|\| checkingLiveMatch \|\| !currentSession \|\| !currentLiveUid \|\| \(usesRivalsVision && visionLiveSnapshot\?\.game\)\) return/);
+  assert.match(source, /<RivalsVisionLivePage[\s\S]*previewUid=\{rivalsVisionPreviewUid \?\? currentLiveUid\}/);
+  assert.match(source, /if \(usesRivalsVision\) \{\s*const reply = await api\.checkRivalsVisionLive\?\.\(currentSession\.steamId64\)/);
   assert.match(source, /result\.status === 'in-game'[\s\S]*setLiveSearchActive\(false\)/);
   assert.match(source, /STOP SEARCHING/);
   assert.match(source, /const stopLiveSearch = \(\) =>/);

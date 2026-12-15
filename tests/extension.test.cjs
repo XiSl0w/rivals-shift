@@ -199,8 +199,8 @@ test('background identifies its live runtime version on every bridge request', (
 test('live-game search stops after finding a match while hidden names refresh until revealed', () => {
   const source = fs.readFileSync(path.join(root, 'src', 'App.tsx'), 'utf8');
   assert.match(source, /result\.status === 'in-game'[\s\S]*setLiveSearchActive\(false\)/);
-  assert.match(source, /setTimeout\(\(\) => void checkLiveMatch\('refresh'\), 5_000\)/);
-  assert.match(source, /resolvingHiddenLiveNames[\s\S]*setTimeout\(\(\) => void checkLiveMatch\('refresh'\), 15_000\)/);
+  assert.match(source, /Math\.max\(5_000,[^\n]+\n\s+const timer = window\.setTimeout\(\(\) => void checkLiveMatch\('refresh'\), delay\)/);
+  assert.match(source, /if \(!resolvingHiddenLiveNames[^\n]+\n\s+const delay = Math\.max\(15_000,[^\n]+\n\s+const timer = window\.setTimeout\(\(\) => void checkLiveMatch\('refresh'\), delay\)/);
   assert.match(source, /hasMaskedLivePlayerNames\(liveMatch\)/);
   assert.doesNotMatch(source, /if \(!liveMatch && currentProfile\?\.uid/);
   assert.match(source, /NAME REVEAL LOCKED/);
@@ -213,13 +213,14 @@ test('live-game search stops after finding a match while hidden names refresh un
   assert.match(preload, /restartLiveMatch:[\s\S]*forceRefresh: true, restart: true/);
 });
 
-test('player search offers a protected three-second auto-refresh loop', () => {
+test('player search uses the provider interval for auto-refresh', () => {
   const source = fs.readFileSync(path.join(root, 'src', 'App.tsx'), 'utf8');
   assert.match(source, /\[playerAutoRefresh, setPlayerAutoRefresh\] = useState\(false\)/);
-  assert.match(source, /setInterval\(\(\) => void searchPlayers\(\), 3_000\)/);
+  assert.match(source, /const playerSearchInterval = preferences\.rivalsDataMode === 'rivalsvision'[^\n]*\? 30_000 : 3_000/);
+  assert.match(source, /setInterval\(\(\) => void searchPlayers\(\), playerSearchInterval\)/);
   assert.match(source, /playerSearchInFlight\.current/);
   assert.match(source, /Stop auto search/);
-  assert.match(source, /Searching every 3 seconds/);
+  assert.match(source, /Searching every[^\n]*\{autoRefreshSeconds\} seconds/);
   assert.match(source, /activeTab !== 'players'\) setPlayerAutoRefresh\(false\)/);
   assert.match(source, /setQuery\(event\.target\.value\); if \(autoRefresh\) onToggleAutoRefresh\(\)/);
 });
@@ -249,6 +250,7 @@ test('player search and the compact two-column connection selector are present',
   assert.match(app, /searchRivalsDataPlayers/);
   assert.match(app, /Refresh favorites/);
   assert.match(app, /connection-mode-grid/);
+  assert.match(app, /onSetPreference\('rivalsDataMode', 'rivalsvision'\)/);
   assert.match(styles, /\.connection-mode-grid[^}]*grid-template-columns:\s*repeat\(2/);
 });
 

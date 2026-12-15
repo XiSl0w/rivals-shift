@@ -63,7 +63,7 @@ test('theme, window behavior, and quick-access keybind preferences persist', asy
     const store = new ProfileStore(directory);
     const defaults = await store.preferences();
     assert.equal(defaults.theme, 'nebula');
-    assert.equal(defaults.rivalsDataMode, 'api');
+    assert.equal(defaults.rivalsDataMode, 'rivalsvision');
     assert.equal(defaults.discordRichPresence, true);
     assert.equal(defaults.closeAction, 'ask');
     assert.equal(defaults.quickAccessShortcut, 'CommandOrControl+Shift+R');
@@ -83,6 +83,8 @@ test('theme, window behavior, and quick-access keybind preferences persist', asy
     assert.equal(restored.skipLauncher, true);
     assert.equal(restored.autoUpdates, true);
     assert.equal(restored.startupMode, 'tray');
+    await store.savePreferences({ ...restored, rivalsDataMode: 'rivalsvision' });
+    assert.equal((await new ProfileStore(directory).preferences()).rivalsDataMode, 'rivalsvision');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -115,4 +117,27 @@ test('each preference change preserves the previous settings in a recovery file'
     assert.equal(backup.preferences.quickSwitchShortcut, true);
     assert.equal(backup.preferences.startupMode, 'off');
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('RivalsVision rollout switches each existing store once and defers the notice until claimed', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'rival-shift-rollout-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new ProfileStore(directory);
+  await store.migrateRivalsVision();
+  assert.equal(await store.takeRivalsVisionNotice(), false);
+  for (const rivalsDataMode of ['api', 'extension', 'rivalsvision']) {
+    const profiles = { steam: { uid: '123', note: 'Keep me' } };
+    await writeFile(store.path(), JSON.stringify({ profiles, settings: { preferences: { rivalsDataMode, theme: 'tide' } } }));
+    await store.migrateRivalsVision();
+    assert.equal((await store.preferences()).rivalsDataMode, 'rivalsvision');
+    assert.equal((await store.preferences()).theme, 'tide');
+    assert.deepEqual(await store.profiles(), profiles);
+    const restart = new ProfileStore(directory);
+    await restart.migrateRivalsVision();
+    assert.deepEqual(await Promise.all([restart.takeRivalsVisionNotice(), restart.takeRivalsVisionNotice()]), [true, false]);
+    await restart.savePreferences({ ...await restart.preferences(), rivalsDataMode: 'extension' });
+    await store.migrateRivalsVision();
+    assert.equal((await store.preferences()).rivalsDataMode, 'extension');
+    assert.equal(await store.takeRivalsVisionNotice(), false);
+  }
 });

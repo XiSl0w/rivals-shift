@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, protocol, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, protocol, session, shell, Tray } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -8,11 +8,13 @@ import { ProfileStore } from './store';
 import { DiscordPresence } from './discord';
 import { getLauncherSkipStatus, setLauncherSkip } from './launcher-skip';
 import { RivalsDataBridge, mergeRivalsDataSnapshot } from './rivals-bridge';
-import { buildPlayerProfileUrl } from './data-sources';
+import { buildPlayerProfileUrl, type PlayerProfileSource } from './data-sources';
 import { RivalsDataApi } from './rivals-data-api';
+import { RivalsVisionApi } from './rivalsvision-api';
+import { RivalsVisionLiveBrowser } from './rivalsvision-live-browser';
 import { decryptProfileBackup, encryptProfileBackup } from './backup';
 import { RivalsAssetCache } from './rivals-asset-cache';
-import type { AppPreferences, AppPrompt, AppUpdateStatus, DiscordLivePresence, MatchSummary, RivalProfile, TrackedPlayer } from './types';
+import type { AppPreferences, AppPrompt, AppUpdateStatus, DiscordLivePresence, MatchSummary, RivalProfile, RivalsDataMode, TrackedPlayer } from './types';
 
 const DISCORD_INVITE_URL = 'https://discord.gg/dae6UVsgJM';
 
@@ -21,6 +23,8 @@ let store: ProfileStore;
 let discord: DiscordPresence;
 let rivalsDataBridge: RivalsDataBridge;
 let rivalsDataApi: RivalsDataApi;
+const rivalsVisionLiveBrowser = new RivalsVisionLiveBrowser();
+let rivalsVisionLiveRequest = 0;
 let tray: Tray | null = null;
 let monitoringTimer: NodeJS.Timeout | null = null;
 let gameLaunchTimer: NodeJS.Timeout | null = null;
@@ -137,6 +141,13 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const rivalsAssetCache = new RivalsAssetCache(path.join(app.getPath('userData'), 'rivals-assets'));
   protocol.handle('rivals-asset', (request) => rivalsAssetCache.handle(request.url));
   store = new ProfileStore(app.getPath('userData'));
+  await store.migrateRivalsVision();
+  ipcMain.handle('rivalsvision:take-notice', async (event) => {
+    const window = mainWindow;
+    if (!window || window.webContents !== event.sender) return false;
+    if (!window.isVisible()) await new Promise<void>((resolve) => window.once('show', () => resolve()));
+    return store.takeRivalsVisionNotice();
+  });
   const existingLauncherSkip = await getLauncherSkipStatus();
   const existingPreferences = await store.preferences();
   const updateConfigPath = path.join(process.resourcesPath, 'app-update.yml');
@@ -214,6 +225,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   rivalsDataBridge = new RivalsDataBridge(extensionPath);
   void rivalsDataBridge.start().catch((error) => console.error('Could not start Rivals Data extension bridge:', error));
   rivalsDataApi = new RivalsDataApi();
+  const rivalsVisionSession = session.fromPartition('rival-shift-rivalsvision');
+  const rivalsVisionApi = new RivalsVisionApi((input, init) => rivalsVisionSession.fetch(input, init));
   discord = new DiscordPresence((status) => mainWindow?.webContents.send('discord:status-changed', status));
   const performSwitch = async (steamId64: string, launchGame = true) => {
     const preferences = await store.preferences();
@@ -256,7 +269,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     if (!globalShortcut.register(shortcut, triggerQuickAccess)) throw new Error(`${shortcut} is already used by another app.`);
     registeredQuickShortcut = shortcut;
   };
-  const newestMatchKey = (match?: MatchSummary) => match ? `${match.timeAgo}|${match.hero}|${match.score}|${match.result}` : '';
+  const newestMatchKey = (match?: MatchSummary) => match ? match.matchId || `${match.playedAt || match.timeAgo}|${match.hero}|${match.score}|${match.result}` : '';
   const syncWithNotification = async (steamId64: string) => {
     const before = await store.get(steamId64);
     const beforeMatch = newestMatchKey(before?.stats?.matchHistory?.[0]);
@@ -264,7 +277,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     const preferences = await store.preferences();
     const nextMatch = saved.stats?.matchHistory?.[0];
     // An empty cache is a baseline sync, not a newly completed match.
-    if (preferences.matchNotifications && beforeMatch && nextMatch && newestMatchKey(nextMatch) !== beforeMatch) {
+    if (preferences.matchNotifications && before?.stats?.source === saved.stats?.source && beforeMatch && nextMatch && newestMatchKey(nextMatch) !== beforeMatch) {
       new Notification({ title: `${saved.inGameName || 'Marvel Rivals'} match finished`, body: `${nextMatch.result?.toUpperCase() || 'MATCH'} · ${nextMatch.hero || nextMatch.mode}${nextMatch.kda != null ? ` · ${nextMatch.kda} KDA` : ''}` }).show();
     }
     return saved;
@@ -329,7 +342,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('accounts:hidden', () => store.hiddenAccounts());
   ipcMain.handle('accounts:hide', (_event, steamId64: string) => store.hideAccount(steamId64));
   ipcMain.handle('accounts:restore-hidden', (_event, steamId64s?: string[]) => store.restoreHiddenAccounts(Array.isArray(steamId64s) ? steamId64s : undefined));
-  ipcMain.handle('profiles:open', (_event, uid: string) => shell.openExternal(buildPlayerProfileUrl(uid)));
+  ipcMain.handle('profiles:open', (_event, uid: string, source?: PlayerProfileSource) => shell.openExternal(buildPlayerProfileUrl(uid, source)));
   ipcMain.handle('external:open-discord', () => shell.openExternal(DISCORD_INVITE_URL));
   type ProfileRefreshScope = 'summary' | 'full';
   const settleWithSignal = <T,>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
@@ -340,8 +353,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
     });
   };
-  const profileRefreshes = new Map<string, { scope: ProfileRefreshScope; promise: Promise<RivalProfile> }>();
-  const performProfileSync = async (steamId64: string, scope: ProfileRefreshScope) => {
+  const profileRefreshes = new Map<string, { scope: ProfileRefreshScope; mode: RivalsDataMode; promise: Promise<RivalProfile> }>();
+  const performProfileSync = async (steamId64: string, scope: ProfileRefreshScope, mode: RivalsDataMode) => {
     const profile = await store.get(steamId64);
     if (!profile) throw new Error('Save the player identity first.');
     let current = profile;
@@ -353,10 +366,12 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     const timeoutMs = scope === 'summary' ? 165_000 : 195_000;
     const refreshDeadline = AbortSignal.timeout(timeoutMs);
     try {
-      const preferences = await store.preferences();
-      const operation = preferences.rivalsDataMode === 'api'
-        ? (scope === 'summary' ? rivalsDataApi.refreshSummary(profile, refreshDeadline) : rivalsDataApi.refresh(profile, refreshDeadline))
-        : rivalsDataBridge.refresh(profile).then((snapshot) => mergeRivalsDataSnapshot(profile, snapshot));
+      let operation: Promise<RivalProfile>;
+      switch (mode) {
+        case 'rivalsvision': operation = rivalsVisionApi.refresh(profile, refreshDeadline); break;
+        case 'extension': operation = rivalsDataBridge.refresh(profile).then((snapshot) => mergeRivalsDataSnapshot(profile, snapshot)); break;
+        default: operation = scope === 'summary' ? rivalsDataApi.refreshSummary(profile, refreshDeadline) : rivalsDataApi.refresh(profile, refreshDeadline);
+      }
       current = await settleWithSignal(operation, refreshDeadline);
       return store.save(current);
     } catch (error) {
@@ -376,16 +391,17 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       return store.save(failed);
     }
   };
-  const syncProfile = (steamId64: string, scope: ProfileRefreshScope = 'full'): Promise<RivalProfile> => {
+  const syncProfile = async (steamId64: string, scope: ProfileRefreshScope = 'full'): Promise<RivalProfile> => {
+    const { rivalsDataMode: mode } = await store.preferences();
     const inFlight = profileRefreshes.get(steamId64);
     if (inFlight) {
-      if (inFlight.scope === 'full' || scope === 'summary') return inFlight.promise;
-      return inFlight.promise.then(() => syncProfile(steamId64, 'full'));
+      if (inFlight.mode === mode && (inFlight.scope === 'full' || scope === 'summary')) return inFlight.promise;
+      return inFlight.promise.then(() => syncProfile(steamId64, scope));
     }
-    const refresh = performProfileSync(steamId64, scope).finally(() => {
+    const refresh = performProfileSync(steamId64, scope, mode).finally(() => {
       if (profileRefreshes.get(steamId64)?.promise === refresh) profileRefreshes.delete(steamId64);
     });
-    profileRefreshes.set(steamId64, { scope, promise: refresh });
+    profileRefreshes.set(steamId64, { scope, mode, promise: refresh });
     return refresh;
   };
   ipcMain.handle('profiles:sync', (_event, input: string | { steamId64: string; scope?: ProfileRefreshScope }) => {
@@ -413,7 +429,12 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     await Promise.all(Array.from({ length: Math.min(concurrency, linked.length) }, worker));
     return store.profiles();
   });
-  ipcMain.handle('players:search', (_event, query: string) => rivalsDataApi.searchPlayers(query));
+  ipcMain.handle('players:search', async (_event, query: string) => {
+    const uid = query.trim();
+    const { rivalsDataMode } = await store.preferences();
+    if (rivalsDataMode === 'rivalsvision' && /^\d+$/.test(uid)) return [await rivalsVisionApi.trackedPlayer(uid)];
+    return rivalsDataApi.searchPlayers(query);
+  });
   ipcMain.handle('top-sniper:list', () => rivalsDataApi.topSnipers());
   ipcMain.handle('players:favorites', () => store.favoritePlayers());
   ipcMain.handle('players:favorite-save', (_event, player: TrackedPlayer) => store.saveFavoritePlayer(player));
@@ -421,18 +442,40 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('players:favorites-refresh', async () => {
     const favorites = await store.favoritePlayers();
     if (!favorites.length) return favorites;
-    return store.replaceFavoritePlayers(await rivalsDataApi.refreshTrackedPlayers(favorites));
+    const { rivalsDataMode } = await store.preferences();
+    if (rivalsDataMode !== 'rivalsvision') return store.updateFavoritePlayers(await rivalsDataApi.refreshTrackedPlayers(favorites));
+    const refreshed: TrackedPlayer[] = [];
+    for (const player of favorites) {
+      const next = await rivalsVisionApi.trackedPlayer(player.uid, true).catch(() => undefined);
+      if (next) refreshed.push(next);
+    }
+    if (!refreshed.length) throw new Error('Could not refresh favorites from RivalsVision.');
+    return store.updateFavoritePlayers(refreshed);
   });
   ipcMain.handle('players:post-match-refresh', (_event, players: Array<Pick<TrackedPlayer, 'uid' | 'name'>>) => rivalsDataApi.refreshPostMatchPlayers(players));
   ipcMain.handle('rivals-data-extension:status', () => rivalsDataBridge.status());
   ipcMain.handle('rivals-data-extension:open-folder', () => shell.showItemInFolder(path.join(extensionPath, 'manifest.json')));
+  ipcMain.handle('rivalsvision-live:check', async (event, steamId64: string) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('RivalsVision live search is available in the main window.');
+    const request = ++rivalsVisionLiveRequest;
+    if ((await store.preferences()).rivalsDataMode !== 'rivalsvision') throw new Error('Select the RivalsVision connection first.');
+    const profile = await store.get(steamId64);
+    if (request !== rivalsVisionLiveRequest) return { status: 'unavailable', message: 'RivalsVision live search stopped.' };
+    return rivalsVisionLiveBrowser.check(profile?.uid.trim() ?? '');
+  });
+  ipcMain.handle('rivalsvision-live:stop', (event, uid: string) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    rivalsVisionLiveRequest += 1;
+    rivalsVisionLiveBrowser.stop(uid);
+  });
   ipcMain.handle('live-match:check', async (_event, args: { steamId64: string; forceRefresh: boolean; restart?: boolean }) => {
     const profile = await store.get(args.steamId64);
     if (!profile) throw new Error('Save the player identity first.');
     const preferences = await store.preferences();
-    const snapshot = preferences.rivalsDataMode === 'api'
-      ? await rivalsDataApi.liveMatch(profile, Boolean(args.forceRefresh || args.restart))
-      : await rivalsDataBridge.liveMatch(profile, Boolean(args.forceRefresh), Boolean(args.restart));
+    if (preferences.rivalsDataMode === 'rivalsvision') throw new Error('Use the RivalsVision live search.');
+    const snapshot = preferences.rivalsDataMode === 'extension'
+      ? await rivalsDataBridge.liveMatch(profile, Boolean(args.forceRefresh), Boolean(args.restart))
+      : await rivalsDataApi.liveMatch(profile, Boolean(args.forceRefresh || args.restart));
     return { ...snapshot, playerName: profile.inGameName || profile.uid, refreshCycles: args.forceRefresh ? 1 : 0 };
   });
   ipcMain.handle('preferences:get', () => store.preferences());
@@ -449,7 +492,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     if (args.key === 'quickAccessShortcut' && (typeof args.value !== 'string' || !args.value.trim())) throw new Error('Enter a valid keyboard shortcut.');
     if (args.key === 'closeAction' && !['ask', 'tray', 'quit'].includes(String(args.value))) throw new Error('Choose a valid close behavior.');
     if (args.key === 'startupMode' && !['window', 'tray', 'off'].includes(String(args.value))) throw new Error('Choose a valid startup behavior.');
-    if (args.key === 'rivalsDataMode' && !['extension', 'api'].includes(String(args.value))) throw new Error('Choose a valid Rivals Data connection.');
+    if (args.key === 'rivalsDataMode' && args.value !== 'extension' && args.value !== 'api' && args.value !== 'rivalsvision') throw new Error('Choose a valid Rivals Data connection.');
     if (args.key === 'theme' && !['nebula', 'tide', 'ember', 'verdant'].includes(String(args.value))) throw new Error('Choose a valid theme preset.');
     const preferences = { ...previous, [args.key]: args.value } as AppPreferences;
     try {
@@ -532,5 +575,5 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on('before-quit', () => { quitting = true; if (monitoringTimer) clearInterval(monitoringTimer); if (gameLaunchTimer) clearInterval(gameLaunchTimer); if (updateTimer) clearInterval(updateTimer); globalShortcut.unregisterAll(); rivalsDataBridge?.close(); void discord?.stop(); });
+app.on('before-quit', () => { quitting = true; if (monitoringTimer) clearInterval(monitoringTimer); if (gameLaunchTimer) clearInterval(gameLaunchTimer); if (updateTimer) clearInterval(updateTimer); globalShortcut.unregisterAll(); rivalsDataBridge?.close(); rivalsVisionLiveRequest += 1; rivalsVisionLiveBrowser.stop(); void discord?.stop(); });
 app.on('window-all-closed', () => {});

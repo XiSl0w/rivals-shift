@@ -1,4 +1,5 @@
 import { clipboard, contextBridge, ipcRenderer } from 'electron';
+import type { PlayerProfileSource, RivalsVisionLiveReply } from './data-sources';
 import type { AppPreferences, AppPrompt, AppUpdateStatus, DiscordLivePresence, DiscordStatus, LauncherSkipStatus, LiveMatchSnapshot, RivalProfile, RivalsDataExtensionStatus, SteamSnapshot, TopSniperPlayer, TrackedPlayer } from './types';
 
 const quickAccessListeners = new Set<() => void>();
@@ -44,7 +45,7 @@ contextBridge.exposeInMainWorld('rivalShift', {
   getHiddenAccounts: (): Promise<string[]> => ipcRenderer.invoke('accounts:hidden'),
   hideAccount: (steamId64: string): Promise<string[]> => ipcRenderer.invoke('accounts:hide', steamId64),
   restoreHiddenAccounts: (steamId64s: string[]): Promise<string[]> => ipcRenderer.invoke('accounts:restore-hidden', steamId64s),
-  openPlayerProfile: (uid: string): Promise<void> => ipcRenderer.invoke('profiles:open', uid),
+  openPlayerProfile: (uid: string, source?: PlayerProfileSource): Promise<void> => ipcRenderer.invoke('profiles:open', uid, source),
   openDiscordInvite: (): Promise<void> => ipcRenderer.invoke('external:open-discord'),
   copyText: async (text: string): Promise<void> => { clipboard.writeText(text); },
   syncProfile: (steamId64: string, scope: 'summary' | 'full' = 'full'): Promise<RivalProfile> => ipcRenderer.invoke('profiles:sync', { steamId64, scope }),
@@ -58,6 +59,9 @@ contextBridge.exposeInMainWorld('rivalShift', {
   refreshPostMatchPlayers: (players: Array<Pick<TrackedPlayer, 'uid' | 'name'>>): Promise<TrackedPlayer[]> => ipcRenderer.invoke('players:post-match-refresh', players),
   checkLiveMatch: (steamId64: string, forceRefresh = false): Promise<LiveMatchSnapshot> => ipcRenderer.invoke('live-match:check', { steamId64, forceRefresh }),
   restartLiveMatch: (steamId64: string): Promise<LiveMatchSnapshot> => ipcRenderer.invoke('live-match:check', { steamId64, forceRefresh: true, restart: true }),
+  checkRivalsVisionLive: (steamId64: string): Promise<RivalsVisionLiveReply> => ipcRenderer.invoke('rivalsvision-live:check', steamId64),
+  stopRivalsVisionLive: (uid: string): Promise<void> => ipcRenderer.invoke('rivalsvision-live:stop', uid),
+  takeRivalsVisionNotice: (): Promise<boolean> => ipcRenderer.invoke('rivalsvision:take-notice'),
   getPreferences: (): Promise<AppPreferences> => ipcRenderer.invoke('preferences:get'),
   setPreference: <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]): Promise<AppPreferences> => ipcRenderer.invoke('preferences:set', { key, value }),
   getUpdateStatus: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('updates:status'),

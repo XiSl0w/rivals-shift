@@ -6,7 +6,8 @@ Rival Shift is a Windows-first Electron account switcher focused on **Marvel Riv
 
 - Reads remembered accounts from Steam's `config/loginusers.vdf`.
 - Saves a Marvel Rivals UID, exact in-game name, and private note for each Steam account.
-- Loads public profiles exclusively from Rivals Data. Settings can use either direct SDK API requests or the included browser extension.
+- Loads public profiles through the Rivals Data SDK, the included browser extension, or RivalsVision.
+- Opens RivalsVision in your browser from Account Details or Player Search. Enter a UID to go directly to the player's profile.
 - Includes a Players tab for manual name/UID search and a persistent favorites watchlist with rank, score, level, presence, and last-seen status.
 - Shows Rivals Data hero performance, hero proficiency, and match history alongside the profile overview.
 - Checks live lobbies through either the SDK API or Rivals Data's Live Game tab, including teams, ratings, projected changes, records, and heroes.
@@ -31,7 +32,7 @@ Rival Shift is a Windows-first Electron account switcher focused on **Marvel Riv
 
 ## Installation and sharing
 
-Run `release/Rival Shift Setup 0.9.51.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
+Run `release/Rival Shift Setup 0.9.52.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
 
 For public distribution, share the setup executable together with the project license and third-party notices, publish a SHA-256 checksum, and use a trusted Windows code-signing certificate so SmartScreen can identify the publisher. Keep the source-code offer/repository available as required by GPL-3.0.
 
@@ -76,8 +77,9 @@ Before each switch, Rival Shift force-closes Marvel Rivals and its launcher, clo
 
 Choose the connection in Settings:
 
-- **SDK API** is the default. It sends Rivals Data JSON requests directly through Electron, including `POST /live` for live lobbies, and does not require the browser extension or a local proxy.
+- **SDK API** sends Rivals Data JSON requests directly through Electron, including `POST /live` for live lobbies, and does not require the browser extension or a local proxy.
 - **Browser extension** opens Rivals Data player pages in a background browser tab as an alternate browser-backed profile and Live Game connection.
+- **RivalsVision** is the default starting in 0.9.52. Existing installs switch once on upgrade. You can change the connection in Settings. RivalsVision provides profiles, UID search, favorites, and live lobby data. Quick Access and **Start live search** query RivalsVision for the active Steam account’s linked UID and fill the native dashboard with the roster, party groups, per-player match history, and draft advice. The search rechecks after five seconds while waiting for a match and after 15 seconds while player names are hidden. Provider retry delays can increase either interval. **Import snapshot** loads a saved lobby for review. Name search, Top Sniper, and post-match status checks use Rivals Data.
 
 ### Browser extension
 
@@ -93,7 +95,7 @@ The Manifest V3 extension supports these Chromium-based browsers:
 
 Open the extensions page for your browser, enable Developer mode, choose **Load unpacked**, and select the folder shown in Rival Shift's Settings tab. The extension has access only to Rivals Data player pages.
 
-The Steam-library refresh button loads every linked profile from Rivals Data using the selected connection mode. In extension mode, a profile's **Refresh stats** action opens its Rivals Data page, uses its update control, and imports the resulting data. Rank and hero images are copied into the saved snapshot so they continue to render after the browser tab closes.
+The Steam-library refresh button loads every linked profile using the selected connection. In extension mode, a profile's **Refresh stats** action opens its Rivals Data page, uses its update control, and imports the resulting data. Rank and hero images are copied into the saved snapshot so they continue to render after the browser tab closes.
 
 ## Discord Rich Presence
 

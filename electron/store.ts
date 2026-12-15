@@ -4,7 +4,7 @@ import type { AppPreferences, RankHistoryPoint, RivalProfile, TrackedPlayer } fr
 
 const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'nebula',
-  rivalsDataMode: 'api',
+  rivalsDataMode: 'rivalsvision',
   discordRichPresence: true,
   quickSwitchShortcut: false,
   quickAccessShortcut: 'CommandOrControl+Shift+R',
@@ -24,6 +24,7 @@ type StoreShape = {
   favoritePlayers?: Record<string, TrackedPlayer>;
   settings?: { preferences?: Partial<AppPreferences> };
   steamRoot?: string;
+  rivalsVisionRollout?: 'pending' | 'complete';
 };
 
 export class ProfileStore {
@@ -137,14 +138,48 @@ export class ProfileStore {
       return Object.values(data.favoritePlayers);
     });
   }
-  async replaceFavoritePlayers(players: TrackedPlayer[]): Promise<TrackedPlayer[]> {
+  async updateFavoritePlayers(players: TrackedPlayer[]): Promise<TrackedPlayer[]> {
     return this.mutate(async () => {
       const data = await this.read();
-      data.favoritePlayers = Object.fromEntries(players.map((player) => [player.uid, { ...player, favorite: true }]));
+      const favorites = data.favoritePlayers ?? {};
+      for (const player of players) {
+        if (Object.hasOwn(favorites, player.uid)) favorites[player.uid] = { ...player, favorite: true };
+      }
+      data.favoritePlayers = favorites;
       await this.write(data);
-      return Object.values(data.favoritePlayers);
+      return Object.values(favorites);
     });
   }
+  async migrateRivalsVision(): Promise<void> {
+    return this.mutate(async () => {
+      // Older releases had no version marker. Only an existing store gets the upgrade notice.
+      let data: StoreShape;
+      try {
+        data = JSON.parse(await readFile(this.file, 'utf8'));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return this.write({ profiles: {}, rivalsVisionRollout: 'complete' });
+      }
+      if (data.rivalsVisionRollout) return;
+      data.settings = {
+        ...data.settings,
+        preferences: { ...data.settings?.preferences, rivalsDataMode: 'rivalsvision' },
+      };
+      data.rivalsVisionRollout = 'pending';
+      await this.write(data);
+    });
+  }
+
+  async takeRivalsVisionNotice(): Promise<boolean> {
+    return this.mutate(async () => {
+      const data = await this.read();
+      if (data.rivalsVisionRollout !== 'pending') return false;
+      data.rivalsVisionRollout = 'complete';
+      await this.write(data);
+      return true;
+    });
+  }
+
   async preferences(): Promise<AppPreferences> {
     return { ...DEFAULT_PREFERENCES, ...(await this.read()).settings?.preferences };
   }

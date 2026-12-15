@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, Bell, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Crosshair, Database, Download, ExternalLink, Gamepad2, Heart, History, House,
   Keyboard, Link2, LoaderCircle, LockKeyhole, LogOut, Maximize2, Minimize2, Monitor, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Power, Radio, RefreshCw,
@@ -11,6 +11,8 @@ import { accountMatchesRankFilter, rankFilterOptions, sortAccounts, type Account
 import { hasMaskedLivePlayerNames, postMatchSourcePlayers, selectedPostMatchSourcePlayers } from './live-match';
 import { reliableRivalsAssetUrl } from './rivals-assets';
 import { runBulkProfileRefresh, type ProfileRefreshProgress, type ProfileRefreshState } from './bulk-profile-refresh';
+import { RivalsVisionLivePage } from './RivalsVisionLivePage';
+import { hasHiddenRivalsVisionNames, parseRivalsVisionLiveUpdate, type RivalsVisionLiveSnapshot } from './rivalsvision-live';
 
 const api = window.rivalShift ?? demoApi;
 const SUPPORTED_BROWSERS = [
@@ -121,21 +123,27 @@ export function App() {
   const [storagePath, setStoragePath] = useState('');
   const [launcherSkipStatus, setLauncherSkipStatus] = useState<LauncherSkipStatus>({ available: false, enabled: false, message: 'Checking Marvel Rivals installation...' });
   const [extensionStatus, setExtensionStatus] = useState<RivalsDataExtensionStatus>({ connected: false, lastSeen: null, extensionPath: '', pendingJobs: 0, message: 'Checking Rivals Data extension...' });
-  const [preferences, setPreferences] = useState<AppPreferences>({ theme: 'nebula', rivalsDataMode: 'api', discordRichPresence: true, quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' });
-  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus>({ enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.51', message: 'Checking update configuration…' });
+  const [preferences, setPreferences] = useState<AppPreferences>({ theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' });
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus>({ enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.52', message: 'Checking update configuration…' });
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState('');
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [showVisionNotice, setShowVisionNotice] = useState(false);
   const [appPrompt, setAppPrompt] = useState<AppPrompt | null>(null);
   const [rememberPromptChoice, setRememberPromptChoice] = useState(false);
   const [respondingToPrompt, setRespondingToPrompt] = useState(false);
   const [liveMatch, setLiveMatch] = useState<LiveMatchSnapshot | null>(null);
+  const [rivalsVisionSnapshot, setRivalsVisionSnapshot] = useState<RivalsVisionLiveSnapshot | null>(null);
+  const [visionLiveCheck, setVisionLiveCheck] = useState<{ snapshot: RivalsVisionLiveSnapshot | null; message?: string; retryAt?: number } | null>(null);
+  const [rivalsVisionPreviewUid, setRivalsVisionPreviewUid] = useState<string | null>(null);
   const [lastCapturedMatch, setLastCapturedMatch] = useState<LiveMatchSnapshot | null>(null);
   const [checkingLiveMatch, setCheckingLiveMatch] = useState(false);
   const [liveSearchActive, setLiveSearchActive] = useState(false);
   const [quickCheckRequest, setQuickCheckRequest] = useState(0);
+  const quickAccessLookup = useRef(0);
   const [favoritePlayers, setFavoritePlayers] = useState<TrackedPlayer[]>([]);
   const [playerResults, setPlayerResults] = useState<TrackedPlayer[]>([]);
   const [playerQuery, setPlayerQuery] = useState('');
+  const playerSearchInterval = preferences.rivalsDataMode === 'rivalsvision' && /^\d+$/.test(playerQuery.trim()) ? 30_000 : 3_000;
   const [searchingPlayers, setSearchingPlayers] = useState(false);
   const [playerAutoRefresh, setPlayerAutoRefresh] = useState(false);
   const [refreshingFavorites, setRefreshingFavorites] = useState(false);
@@ -233,6 +241,11 @@ export function App() {
   };
 
   useEffect(() => { void refresh(false); }, []);
+  useEffect(() => {
+    void api.takeRivalsVisionNotice().then((pending) => {
+      if (pending) setShowVisionNotice(true);
+    }).catch(() => setToast('Could not load the update announcement.'));
+  }, []);
   useEffect(() => () => {
     bulkRefreshController.current?.abort();
     if (refreshStateClearTimer.current) clearTimeout(refreshStateClearTimer.current);
@@ -282,7 +295,11 @@ export function App() {
   const profile = selected ? profiles[selected.steamId64] : undefined;
   const currentSession = snapshot.accounts.find((account) => account.currentSession);
   const currentProfile = currentSession ? profiles[currentSession.steamId64] : undefined;
-  const resolvingHiddenLiveNames = hasMaskedLivePlayerNames(liveMatch);
+  const currentLiveUid = currentProfile?.uid.trim() ?? '';
+  const liveTransport = preferences.rivalsDataMode === 'extension' ? 'extension' : 'api';
+  const usesRivalsVision = preferences.rivalsDataMode === 'rivalsvision';
+  const visionLiveSnapshot = visionLiveCheck?.snapshot?.uid === currentLiveUid ? visionLiveCheck.snapshot : null;
+  const resolvingHiddenLiveNames = usesRivalsVision ? hasHiddenRivalsVisionNames(visionLiveSnapshot) : hasMaskedLivePlayerNames(liveMatch);
   const linked = hasIdentity(profile);
   const visibleAccounts = snapshot.accounts.filter((account) => !hiddenAccounts.includes(account.steamId64));
   const linkedCount = visibleAccounts.filter((account) => hasIdentity(profiles[account.steamId64])).length;
@@ -429,11 +446,34 @@ export function App() {
   };
 
   const checkLiveMatch = async (mode: 'check' | 'refresh' | 'restart' = 'check') => {
-    if (!currentSession) return;
+    if (!currentSession || !currentLiveUid) return;
     const request = ++liveRequest.current;
     setCheckingLiveMatch(true);
-    if (mode !== 'refresh') setLiveMatch(null);
+    if (mode !== 'refresh') {
+      setLiveMatch(null);
+      setVisionLiveCheck(null);
+    }
     try {
+      if (usesRivalsVision) {
+        const reply = await api.checkRivalsVisionLive?.(currentSession.steamId64);
+        if (request !== liveRequest.current) return;
+        const previous = mode === 'refresh' ? visionLiveSnapshot : null;
+        if (!reply || reply.status === 'unavailable') {
+          setVisionLiveCheck({ snapshot: previous, message: reply?.message ?? 'RivalsVision live search is available in the Windows app.' });
+          setLiveSearchActive(false);
+          return;
+        }
+        if (reply.status === 'retry') {
+          setVisionLiveCheck({ snapshot: previous, message: reply.message, retryAt: Date.now() + (reply.retryAfterMs ?? 0) });
+          return;
+        }
+        const result = parseRivalsVisionLiveUpdate(reply.payload, currentLiveUid, previous);
+        setVisionLiveCheck({ snapshot: result.snapshot, retryAt: Date.now() + result.retryAfterMs });
+        if (result.snapshot.state === 'private' || (result.snapshot.game && !hasHiddenRivalsVisionNames(result.snapshot)) || (!result.snapshot.game && previous?.game)) {
+          setLiveSearchActive(false);
+        }
+        return;
+      }
       const result = mode === 'restart'
         ? await api.restartLiveMatch(currentSession.steamId64)
         : await api.checkLiveMatch(currentSession.steamId64, mode === 'refresh');
@@ -445,40 +485,69 @@ export function App() {
         }
       }
     } catch (error) {
-      if (request === liveRequest.current) setToast(error instanceof Error ? error.message : 'Could not check the live match.');
+      if (request === liveRequest.current) {
+        const message = error instanceof Error ? error.message : 'Could not check the live match.';
+        if (usesRivalsVision) {
+          setVisionLiveCheck({ snapshot: visionLiveSnapshot, message });
+          setLiveSearchActive(false);
+        } else setToast(message);
+      }
     } finally { if (request === liveRequest.current) setCheckingLiveMatch(false); }
   };
 
   useEffect(() => {
-    if (!liveSearchActive || checkingLiveMatch || !currentSession) return;
-    const timer = window.setTimeout(() => void checkLiveMatch('refresh'), 5_000);
-    return () => window.clearTimeout(timer);
-  }, [liveSearchActive, checkingLiveMatch, currentSession?.steamId64, liveMatch?.checkedAt]);
+    liveRequest.current += 1;
+    setCheckingLiveMatch(false);
+    setLiveMatch(null);
+    setVisionLiveCheck(null);
+  }, [currentSession?.steamId64, currentLiveUid, liveTransport, usesRivalsVision]);
 
   useEffect(() => {
-    if (!resolvingHiddenLiveNames || checkingLiveMatch || !currentSession) return;
-    const timer = window.setTimeout(() => void checkLiveMatch('refresh'), 15_000);
+    if (!usesRivalsVision || !liveSearchActive || !currentLiveUid) return;
+    return () => { void api.stopRivalsVisionLive?.(currentLiveUid).catch(() => undefined); };
+  }, [usesRivalsVision, liveSearchActive, currentSession?.steamId64, currentLiveUid]);
+
+  useEffect(() => {
+    if (!liveSearchActive || checkingLiveMatch || !currentSession || !currentLiveUid || (usesRivalsVision && visionLiveSnapshot?.game)) return;
+    const delay = Math.max(5_000, (usesRivalsVision ? visionLiveCheck?.retryAt ?? 0 : 0) - Date.now());
+    const timer = window.setTimeout(() => void checkLiveMatch('refresh'), delay);
     return () => window.clearTimeout(timer);
-  }, [resolvingHiddenLiveNames, checkingLiveMatch, currentSession?.steamId64, liveMatch?.checkedAt]);
+  }, [usesRivalsVision, liveSearchActive, checkingLiveMatch, currentSession?.steamId64, currentLiveUid, liveTransport, liveMatch?.checkedAt, visionLiveCheck]);
+
+  useEffect(() => {
+    if (!resolvingHiddenLiveNames || checkingLiveMatch || !currentSession || !currentLiveUid || (usesRivalsVision && !liveSearchActive)) return;
+    const delay = Math.max(15_000, (usesRivalsVision ? visionLiveCheck?.retryAt ?? 0 : 0) - Date.now());
+    const timer = window.setTimeout(() => void checkLiveMatch('refresh'), delay);
+    return () => window.clearTimeout(timer);
+  }, [usesRivalsVision, resolvingHiddenLiveNames, liveSearchActive, checkingLiveMatch, currentSession?.steamId64, currentLiveUid, liveTransport, liveMatch?.checkedAt, visionLiveCheck]);
+
+  const startLiveSearch = useCallback(() => {
+    setRivalsVisionPreviewUid(null);
+    setLiveSearchActive(true);
+    setQuickCheckRequest((request) => request + 1);
+  }, []);
 
   useEffect(() => api.onQuickAccess(() => {
     setActiveTab('live-game');
-    setLiveSearchActive(true);
-    setQuickCheckRequest((request) => request + 1);
-  }), []);
+    const request = ++quickAccessLookup.current;
+    void api.listAccounts().then((steam) => {
+      if (request !== quickAccessLookup.current) return;
+      setSnapshot(steam);
+      startLiveSearch();
+    }).catch((error: unknown) => {
+      if (request === quickAccessLookup.current) setToast(error instanceof Error ? error.message : 'Could not identify the active Steam session.');
+    });
+  }), [startLiveSearch]);
   useEffect(() => {
-    if (!quickCheckRequest || !currentSession || handledQuickCheck.current === quickCheckRequest) return;
+    if (!quickCheckRequest || handledQuickCheck.current === quickCheckRequest || !currentSession || !currentLiveUid) return;
     handledQuickCheck.current = quickCheckRequest;
     void checkLiveMatch('restart');
-  }, [quickCheckRequest, currentSession?.steamId64]);
-
-  const startLiveSearch = () => {
-    setLiveSearchActive(true);
-    setQuickCheckRequest((request) => request + 1);
-  };
+  }, [quickCheckRequest, currentSession?.steamId64, currentLiveUid, liveTransport, usesRivalsVision]);
 
   const stopLiveSearch = () => {
     setLiveSearchActive(false);
+    quickAccessLookup.current += 1;
+    handledQuickCheck.current = quickCheckRequest;
     liveRequest.current += 1;
     setCheckingLiveMatch(false);
   };
@@ -515,16 +584,16 @@ export function App() {
     try {
       const favorites = new Set(favoritePlayers.map((player) => player.uid));
       setPlayerResults((await api.searchRivalsDataPlayers(query)).map((player) => ({ ...player, favorite: favorites.has(player.uid) })));
-    } catch (error) { setToast(error instanceof Error ? error.message : 'Could not search Rivals Data.'); }
+    } catch (error) { setToast(error instanceof Error ? error.message : 'Could not search for that player.'); }
     finally { playerSearchInFlight.current = false; setSearchingPlayers(false); }
   };
 
   useEffect(() => {
     if (activeTab !== 'players' || !playerAutoRefresh || playerQuery.trim().length < 2) return;
     void searchPlayers();
-    const timer = window.setInterval(() => void searchPlayers(), 3_000);
+    const timer = window.setInterval(() => void searchPlayers(), playerSearchInterval);
     return () => window.clearInterval(timer);
-  }, [activeTab, playerAutoRefresh, playerQuery]);
+  }, [activeTab, playerAutoRefresh, playerQuery, playerSearchInterval]);
 
   useEffect(() => {
     if (activeTab !== 'players') setPlayerAutoRefresh(false);
@@ -545,7 +614,7 @@ export function App() {
     try {
       const next = await api.refreshFavoritePlayers();
       setFavoritePlayers(next);
-      setToast(next.length ? 'Favorite player statuses refreshed.' : 'No favorite players to refresh.');
+      setToast(next.length ? 'Favorite player profiles refreshed.' : 'No favorite players to refresh.');
     } catch (error) { setToast(error instanceof Error ? error.message : 'Could not refresh player statuses.'); }
     finally { setRefreshingFavorites(false); }
   };
@@ -632,6 +701,12 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [activeTab, topSniperActive]);
 
+  const liveGameProps: LiveGameProps = {
+    account: currentSession, profile: currentProfile, snapshot: liveMatch, loading: checkingLiveMatch, searching: liveSearchActive,
+    onStart: startLiveSearch, onStop: stopLiveSearch, onRefresh: () => void checkLiveMatch('refresh'),
+    onRecheck: startLiveSearch, onForceRefresh: startLiveSearch, onAccounts: () => setActiveTab('accounts'),
+  };
+
   return <div className={`app-shell ${railExpanded ? 'rail-expanded' : ''} ${preferences.privacyMode ? 'privacy-mode' : ''}`}>
     <div className="titlebar"><div className="titlebar-mark"><span>R</span><b>RIVAL SHIFT</b></div><span className="titlebar-sub">MARVEL RIVALS ACCOUNT HUB</span><div className="titlebar-actions"><button className="title-discord" onClick={() => void api.openDiscordInvite()} title="Join the Rival Shift Discord community"><span className="discord-mark-shell"><DiscordMark size={14} /></span><b>Join Discord</b><ExternalLink size={11} /></button><button className={`title-privacy ${preferences.privacyMode ? 'active' : ''}`} onClick={() => void updatePreference('privacyMode', !preferences.privacyMode)} title={preferences.privacyMode ? 'Turn privacy mode off' : 'Hide player names and UIDs'}><span className="privacy-led" /><LockKeyhole size={13} /><b>{preferences.privacyMode ? 'Privacy on' : 'Privacy'}</b></button><div className="window-controls" aria-label="Window controls"><button aria-label="Minimize" title="Minimize" onClick={() => void api.minimizeWindow()}><Minimize2 size={14} /></button><button aria-label={windowMaximized ? 'Restore window' : 'Maximize'} title={windowMaximized ? 'Restore window' : 'Maximize'} onClick={async () => setWindowMaximized(await api.toggleMaximizeWindow())}>{windowMaximized ? <PanelLeftClose size={13} /> : <Maximize2 size={13} />}</button><button className="window-close" aria-label="Close" title="Close" onClick={() => void api.closeWindow()}><X size={15} /></button></div></div></div>
     <aside className="rail" aria-label="Main navigation">
@@ -671,7 +746,7 @@ export function App() {
           {!loading && accounts.map((account, index) => <AccountCard key={account.steamId64} account={account} profile={profiles[account.steamId64]} active={selectedId === account.steamId64} index={index} refreshState={accountRefreshStates[account.steamId64]} launching={quickLaunching === account.steamId64} launchDisabled={Boolean(quickLaunching) || bulkRefreshing || (account.currentSession && gameRunning)} onClick={() => setSelectedId(account.steamId64)} onOpen={() => { setSelectedId(account.steamId64); setAccountView('details'); }} onFavorite={() => void toggleFavorite(account, profiles[account.steamId64])} onGroup={() => setGroupEditor(account)} onRemove={() => setRemoveAccount(account)} onQuickLaunch={() => void quickLaunchAccount(account)} />)}
           {!loading && !accounts.length && <div className="empty-list"><Gamepad2 size={26} /><b>No accounts found</b><span>{search || rankFilter !== 'all' ? 'No account matches your search and filters.' : 'Add a Steam login, select Remember me, then refresh.'}</span>{!search && rankFilter === 'all' && <button className="primary-button compact" onClick={() => void addSteamAccount()}><UserPlus size={14} /> Add Steam account</button>}</div>}
         </div>
-        <footer className="pane-footer"><span className="status-dot" />{snapshot.steamRoot ? 'Steam connected' : 'Steam not detected'}{hiddenAccounts.length > 0 && <button className="footer-presence" onClick={() => setModal('restore')}><RefreshCw size={11} /> Restore {hiddenAccounts.length} removed</button>}<button className="footer-presence" onClick={() => setActiveTab('settings')}><Settings size={11} /> Settings</button><span>v0.9.51</span></footer>
+        <footer className="pane-footer"><span className="status-dot" />{snapshot.steamRoot ? 'Steam connected' : 'Steam not detected'}{hiddenAccounts.length > 0 && <button className="footer-presence" onClick={() => setModal('restore')}><RefreshCw size={11} /> Restore {hiddenAccounts.length} removed</button>}<button className="footer-presence" onClick={() => setActiveTab('settings')}><Settings size={11} /> Settings</button><span>v0.9.52</span></footer>
       </section> :
 
       <section className="detail-pane account-detail-page">
@@ -689,13 +764,21 @@ export function App() {
             </section>
 
             {!linked ? <LinkPrompt onLink={() => setModal('link')} /> : <>
-              <section className="section-heading player-data-heading"><div><span className="eyebrow">{profile?.stats ? 'CACHED PLAYER DATA' : 'PLAYER DATA'}</span><h3>{profile?.stats ? `Updated ${relativeTime(profile.stats.syncedAt || profile.updatedAt)}` : 'Load rank and performance'}</h3></div><div className="section-actions"><button className="secondary-button compact" onClick={() => setModal('history')}><TrendingUp size={14} /> History</button><button className="secondary-button compact" onClick={() => void syncPlayer(selected.steamId64)} disabled={syncing === selected.steamId64}>{syncing === selected.steamId64 ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />} Refresh stats</button><button className="source-link-button" title="Open Rivals Data" onClick={() => void api.openPlayerProfile(profile?.uid || '')}><span>Rivals Data</span><ExternalLink size={14} /></button></div></section>
+              <section className="section-heading player-data-heading">
+                <div><span className="eyebrow">{profile?.stats ? 'CACHED PLAYER DATA' : 'PLAYER DATA'}</span><h3>{profile?.stats ? `Updated ${relativeTime(profile.stats.syncedAt || profile.updatedAt)}` : 'Load rank and performance'}</h3></div>
+                <div className="section-actions">
+                  <button className="secondary-button compact" onClick={() => setModal('history')}><TrendingUp size={14} /> History</button>
+                  <button className="secondary-button compact" onClick={() => void syncPlayer(selected.steamId64)} disabled={syncing === selected.steamId64}>{syncing === selected.steamId64 ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />} Refresh stats</button>
+                  {profile?.uid && <button className="source-link-button" title="Open Rivals Data" onClick={() => void api.openPlayerProfile(profile.uid)}><span>Rivals Data</span><ExternalLink size={14} /></button>}
+                  <button className="source-link-button" title="Open RivalsVision in your browser" onClick={() => void api.openPlayerProfile(profile?.uid ?? '', 'rivalsvision')}><span>RivalsVision</span><ExternalLink size={14} /></button>
+                </div>
+              </section>
               {profile?.status === 'error' && <div className="profile-error"><div><b>Player data could not load</b><span>{profile.error}</span></div></div>}
               {profile?.stats ? <div className="stats-grid">
                 <RankCard profile={profile} />
                 <StatCard label="WIN RATE" value={profile.stats.winRate != null ? `${profile.stats.winRate}%` : '-'} sub={profile.stats.wins != null ? `${profile.stats.wins} wins / ${profile.stats.losses ?? 0} losses` : 'Not available'} progress={profile.stats.winRate} icon={<Activity size={16} />} />
                 <StatCard label="MATCHES" value={profile.stats.matches?.toString() ?? '-'} sub={profile.stats.kd != null ? `${profile.stats.kd} K/D` : 'Competitive and quickplay'} icon={<Swords size={16} />} />
-              </div> : <div className="data-empty"><Database size={24} /><div><b>No stats cached yet</b><span>Load rank, win rate, matches, level and heroes from Rivals Data.</span></div><button className="primary-button" onClick={() => void syncPlayer(selected.steamId64)}>Load stats</button></div>}
+              </div> : <div className="data-empty"><Database size={24} /><div><b>No stats cached yet</b><span>Load rank, win rate, matches, level and heroes using your selected connection.</span></div><button className="primary-button" onClick={() => void syncPlayer(selected.steamId64)}>Load stats</button></div>}
               <div className="lower-grid">
                 <PlayerDataPanel key={profile?.steamId64} profile={profile} refreshing={syncing === selected.steamId64} onRefresh={() => void syncPlayer(selected.steamId64)} />
                 <section className="panel-card connection-card"><div className="card-title"><div><span className="eyebrow">ACCOUNT LINK</span><h3>Saved identity</h3></div><Link2 size={17} /></div><div className="link-row"><span>Marvel Rivals UID</span><b>{profile?.uid || 'Not entered'}</b></div><div className="link-row"><span>In-game name</span><b>{profile?.inGameName || 'Not entered'}</b></div><div className="link-row"><span>Player level</span><b>{profile?.stats?.level ?? '-'}</b></div><div className="link-row"><span>Leaderboard</span><b>{profile?.stats?.leaderboardRank ?? 'Not ranked'}</b></div><div className="link-row"><span>Faction</span><b>{profile?.stats?.factionName || 'None shown'}</b></div><div className="link-row"><span>Match history</span><b>{profile?.stats?.matchHistoryVisible == null ? 'Unknown' : profile.stats.matchHistoryVisible ? 'Public' : 'Private / cached'}</b></div><div className="link-row"><span>Known names</span><b>{profile?.stats?.nameHistory?.length ?? 0}</b></div><div className="link-row"><span>Data source</span><b>{profile?.stats?.source ?? 'Rivals Data'}</b></div><button className="wide-ghost" onClick={() => void api.openPlayerProfile(profile?.uid || '')}>View full profile on Rivals Data <ExternalLink size={14} /></button></section>
@@ -704,7 +787,24 @@ export function App() {
           </div>
         </> : <div className="no-selection"><Swords /><h2>Select an account</h2><p>Choose a Steam account from the grid.</p></div>}
       </section>}
-    </main> : activeTab === 'intelligence' ? <HeroIntelligencePage accounts={snapshot.accounts} profiles={profiles} onAccounts={() => setActiveTab('accounts')} /> : activeTab === 'players' ? <PlayerSearchPage query={playerQuery} setQuery={setPlayerQuery} results={playerResults} favorites={favoritePlayers} searching={searchingPlayers} refreshing={refreshingFavorites} autoRefresh={playerAutoRefresh} onToggleAutoRefresh={() => setPlayerAutoRefresh((active) => !active)} onSearch={searchPlayers} onToggleFavorite={togglePlayerFavorite} onRefreshFavorites={refreshPlayerFavorites} onOpenProfile={(uid) => api.openPlayerProfile(uid)} /> : activeTab === 'top-sniper' ? <TopSniperPage players={topSnipers} loading={topSniperLoading} active={topSniperActive} error={topSniperError} updatedAt={topSniperUpdatedAt} onStart={() => setTopSniperActive(true)} onStop={() => setTopSniperActive(false)} onRefresh={refreshTopSnipers} onOpenProfile={(uid) => api.openPlayerProfile(uid)} /> : activeTab === 'live-game' ? <LiveGamePage account={currentSession} profile={currentProfile} snapshot={liveMatch} loading={checkingLiveMatch} searching={liveSearchActive} onStart={startLiveSearch} onStop={stopLiveSearch} onRefresh={() => void checkLiveMatch('refresh')} onRecheck={startLiveSearch} onForceRefresh={startLiveSearch} onAccounts={() => setActiveTab('accounts')} /> : activeTab === 'post-match' ? <PostMatchPage capturedPlayers={postMatchSourcePlayers(lastCapturedMatch)} selectedUids={postMatchSelectedUids} players={postMatchPlayers} looking={postMatchLooking} refreshing={postMatchRefreshing} onTogglePlayer={togglePostMatchPlayer} onSelectAll={() => setPostMatchSelectedUids(postMatchSourcePlayers(lastCapturedMatch).map((player) => player.uid))} onClearSelection={() => setPostMatchSelectedUids([])} onStart={startPostMatchLookup} onStop={stopPostMatchLookup} /> : <SettingsPage extension={extensionStatus} launcherSkip={launcherSkipStatus} updateStatus={updateStatus} preferences={preferences} onBack={() => setActiveTab('accounts')} onOpenDiscord={() => api.openDiscordInvite()} onRefreshExtension={async () => setExtensionStatus(await api.getRivalsDataExtensionStatus())} onOpenExtensionFolder={() => api.openRivalsDataExtensionFolder()} onSetLauncherSkip={async (enabled) => { try { const status = await api.setLauncherSkip(enabled); setLauncherSkipStatus(status); setToast(status.message); } catch (error) { setToast(error instanceof Error ? error.message : 'Could not change launcher skip.'); } }} onSetPreference={updatePreference} onCheckUpdates={async () => setUpdateStatus(await api.checkForUpdates())} onInstallUpdate={() => api.installUpdate()} onBackup={() => setModal('backup')} />}
+    </main> : activeTab === 'intelligence' ? <HeroIntelligencePage accounts={snapshot.accounts} profiles={profiles} onAccounts={() => setActiveTab('accounts')} /> : activeTab === 'players' ? <PlayerSearchPage query={playerQuery} setQuery={setPlayerQuery} results={playerResults} favorites={favoritePlayers} searching={searchingPlayers} refreshing={refreshingFavorites} autoRefresh={playerAutoRefresh} autoRefreshSeconds={playerSearchInterval / 1_000} onToggleAutoRefresh={() => setPlayerAutoRefresh((active) => !active)} onSearch={searchPlayers} onToggleFavorite={togglePlayerFavorite} onRefreshFavorites={refreshPlayerFavorites} onOpenProfile={(uid) => api.openPlayerProfile(uid)} /> : activeTab === 'top-sniper' ? <TopSniperPage players={topSnipers} loading={topSniperLoading} active={topSniperActive} error={topSniperError} updatedAt={topSniperUpdatedAt} onStart={() => setTopSniperActive(true)} onStop={() => setTopSniperActive(false)} onRefresh={refreshTopSnipers} onOpenProfile={(uid) => api.openPlayerProfile(uid)} /> : activeTab === 'live-game' ? (
+      usesRivalsVision ? <RivalsVisionLivePage
+        previewUid={rivalsVisionPreviewUid ?? currentLiveUid}
+        onPreviewUidChange={setRivalsVisionPreviewUid}
+        privacyMode={preferences.privacyMode}
+        snapshot={rivalsVisionSnapshot}
+        liveSnapshot={visionLiveSnapshot}
+        liveMessage={visionLiveCheck?.message}
+        activeUid={currentLiveUid}
+        checking={checkingLiveMatch}
+        searching={liveSearchActive}
+        onStart={startLiveSearch}
+        onStop={stopLiveSearch}
+        onImport={(value) => { stopLiveSearch(); setVisionLiveCheck(null); setRivalsVisionSnapshot(value); }}
+        onOpenPreview={(uid) => api.openPlayerProfile(uid, 'rivalsvision-live')}
+        onAccounts={() => setActiveTab('accounts')}
+      /> : <LiveGamePage {...liveGameProps} />
+    ) : activeTab === 'post-match' ? <PostMatchPage capturedPlayers={postMatchSourcePlayers(lastCapturedMatch)} selectedUids={postMatchSelectedUids} players={postMatchPlayers} looking={postMatchLooking} refreshing={postMatchRefreshing} onTogglePlayer={togglePostMatchPlayer} onSelectAll={() => setPostMatchSelectedUids(postMatchSourcePlayers(lastCapturedMatch).map((player) => player.uid))} onClearSelection={() => setPostMatchSelectedUids([])} onStart={startPostMatchLookup} onStop={stopPostMatchLookup} /> : <SettingsPage extension={extensionStatus} launcherSkip={launcherSkipStatus} updateStatus={updateStatus} preferences={preferences} onBack={() => setActiveTab('accounts')} onOpenDiscord={() => api.openDiscordInvite()} onRefreshExtension={async () => setExtensionStatus(await api.getRivalsDataExtensionStatus())} onOpenExtensionFolder={() => api.openRivalsDataExtensionFolder()} onSetLauncherSkip={async (enabled) => { try { const status = await api.setLauncherSkip(enabled); setLauncherSkipStatus(status); setToast(status.message); } catch (error) { setToast(error instanceof Error ? error.message : 'Could not change launcher skip.'); } }} onSetPreference={updatePreference} onCheckUpdates={async () => setUpdateStatus(await api.checkForUpdates())} onInstallUpdate={() => api.installUpdate()} onBackup={() => setModal('backup')} />}
 
     {modal === 'link' && selected && <ProfileModal account={selected} profile={profile} storagePath={storagePath} onClose={() => setModal(null)} onSave={async (next) => {
       const saved = await api.saveProfile(next);
@@ -720,9 +820,21 @@ export function App() {
     {updateStatus.state === 'downloaded' && updateStatus.availableVersion && dismissedUpdateVersion !== updateStatus.availableVersion && <UpdateReadyModal version={updateStatus.availableVersion} installing={installingUpdate} onLater={() => setDismissedUpdateVersion(updateStatus.availableVersion || '')} onInstall={async () => { setInstallingUpdate(true); try { await api.installUpdate(); } catch (error) { setInstallingUpdate(false); setToast(error instanceof Error ? error.message : 'Could not install the downloaded update.'); } }} />}
     {groupEditor && <GroupModal account={groupEditor} current={profiles[groupEditor.steamId64]?.group || ''} groups={availableGroups} onClose={() => setGroupEditor(null)} onSave={(group) => void saveAccountGroup(groupEditor, group)} />}
     {removeAccount && <RemoveAccountModal account={removeAccount} profile={profiles[removeAccount.steamId64]} onClose={() => setRemoveAccount(null)} onConfirm={() => void confirmRemoveAccount()} />}
+    {showVisionNotice && !appPrompt && <RivalsVisionNotice onClose={() => setShowVisionNotice(false)} />}
     {appPrompt && <SystemPromptModal prompt={appPrompt} remember={rememberPromptChoice} setRemember={setRememberPromptChoice} working={respondingToPrompt} onChoose={(choice) => void answerAppPrompt(choice)} />}
     {toast && <div className="toast"><Check size={16} /><span>{toast}</span><button onClick={() => setToast('')}><X size={14} /></button></div>}
   </div>;
+}
+
+function RivalsVisionNotice({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="modal-card system-prompt-card vision-notice" aria-labelledby="vision-title" onCancel={onClose}>
+    <div className="modal-icon"><Radio size={22} /></div>
+    <h2 id="vision-title">RivalsVision is here</h2>
+    <p className="modal-lead">We’ve switched your data connection to RivalsVision. Open Live game to see party groups, recent matches and suggested bans. You can change providers in Settings under Rivals Data connection.</p>
+    <button className="primary-button" onClick={onClose}>Got it</button>
+  </dialog>;
 }
 
 function accountHealth(account: SteamAccount, profile?: RivalProfile) {
@@ -862,7 +974,7 @@ function AccountCard({ account, profile, active, index, refreshState, launching,
   const cardProgress = rankProgressValue(profile?.stats?.rankScore, profile?.stats?.rank, profile?.stats?.rankProgress);
   const cardLevel = profile?.stats?.level == null ? undefined : Math.max(0, Math.min(100, profile.stats.level));
   const peakRank = profile?.stats?.peakRank || '';
-  const peakScore = profile?.stats?.peakRankScore == null ? 'No peak data' : /^(?:E|OAA)$/.test(shortRankName(peakRank)) ? `${profile.stats.peakRankScore} RS` : `${Math.floor(profile.stats.peakRankScore)}/100`;
+  const peakScore = profile?.stats?.peakRankScore == null ? (peakRank ? 'Score unavailable' : 'No peak data') : /^(?:E|OAA)$/.test(shortRankName(peakRank)) ? `${profile.stats.peakRankScore} RS` : `${Math.floor(profile.stats.peakRankScore)}/100`;
   const refreshing = refreshState?.phase === 'refreshing' || refreshState?.phase === 'retrying';
   const refreshLabel = refreshState?.phase === 'queued' ? 'Queued'
     : refreshState?.phase === 'success' ? 'Updated'
@@ -1015,7 +1127,7 @@ function InsightEmpty({ text }: { text: string }) {
 }
 
 function LinkPrompt({ onLink }: { onLink: () => void }) {
-  return <section className="link-prompt"><div className="link-visual"><div className="node steam-node"><Gamepad2 /></div><div className="link-line"><i /></div><div className="node rivals-node"><Swords /></div></div><span className="eyebrow">ONE-TIME SETUP</span><h3>Link this account to Marvel Rivals</h3><p>Save the player’s Marvel Rivals UID to load their public profile from Rivals Data.</p><button className="primary-button" onClick={onLink}><Plus size={16} /> Link player profile</button></section>;
+  return <section className="link-prompt"><div className="link-visual"><div className="node steam-node"><Gamepad2 /></div><div className="link-line"><i /></div><div className="node rivals-node"><Swords /></div></div><span className="eyebrow">ONE-TIME SETUP</span><h3>Link this account to Marvel Rivals</h3><p>Save the player’s Marvel Rivals UID to load their public profile.</p><button className="primary-button" onClick={onLink}><Plus size={16} /> Link player profile</button></section>;
 }
 
 function ProfileModal({ account, profile, storagePath, onClose, onSave, onRemove }: { account: SteamAccount; profile?: RivalProfile; storagePath: string; onClose: () => void; onSave: (profile: RivalProfile) => Promise<void>; onRemove?: () => void }) {
@@ -1029,7 +1141,7 @@ function ProfileModal({ account, profile, storagePath, onClose, onSave, onRemove
     await onSave({ steamId64: account.steamId64, uid: uid.trim(), inGameName: name.trim(), note: note.trim(), favorite: profile?.favorite ?? false, group: profile?.group, updatedAt: new Date().toISOString(), status: 'linked', stats: profile?.stats });
     setSaving(false);
   };
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-card"><div className="modal-icon"><Link2 /></div><button className="modal-close" onClick={onClose}><X size={18} /></button><span className="eyebrow">RIVALS DATA IDENTITY</span><h2>{hasIdentity(profile) ? 'Edit saved profile' : 'Save Marvel Rivals profile'}</h2><p className="modal-lead">Rival Shift uses the Marvel Rivals UID to load this player exclusively from Rivals Data.</p><label className="form-label"><span>Exact in-game name <small>OPTIONAL</small></span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="Filled from Rivals Data when left blank" autoFocus /></label><label className="form-label"><span>Marvel Rivals UID <small>REQUIRED</small></span><input value={uid} onChange={(event) => setUid(event.target.value.replace(/\D/g, ''))} placeholder="e.g. 1822797559" inputMode="numeric" /></label><label className="form-label"><span>Private note <small>OPTIONAL</small></span><input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. Support queue, EU region" maxLength={80} /></label><div className="privacy-note"><ShieldCheck size={16} /><span>Saved permanently at {storagePath || 'the Rival Shift app-data folder'}. It is not temporary storage.</span></div><div className="modal-actions">{onRemove && <button className="danger-text" onClick={onRemove}><Unlink size={15} /> Unlink</button>}<span /><button className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!valid || saving} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Database size={15} />} Save & load data</button></div></div></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-card"><div className="modal-icon"><Link2 /></div><button className="modal-close" onClick={onClose}><X size={18} /></button><span className="eyebrow">RIVALS DATA IDENTITY</span><h2>{hasIdentity(profile) ? 'Edit saved profile' : 'Save Marvel Rivals profile'}</h2><p className="modal-lead">Rival Shift uses the Marvel Rivals UID to load this player using your selected connection.</p><label className="form-label"><span>Exact in-game name <small>OPTIONAL</small></span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="Filled from the player profile when left blank" autoFocus /></label><label className="form-label"><span>Marvel Rivals UID <small>REQUIRED</small></span><input value={uid} onChange={(event) => setUid(event.target.value.replace(/\D/g, ''))} placeholder="e.g. 1822797559" inputMode="numeric" /></label><label className="form-label"><span>Private note <small>OPTIONAL</small></span><input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. Support queue, EU region" maxLength={80} /></label><div className="privacy-note"><ShieldCheck size={16} /><span>Saved permanently at {storagePath || 'the Rival Shift app-data folder'}. It is not temporary storage.</span></div><div className="modal-actions">{onRemove && <button className="danger-text" onClick={onRemove}><Unlink size={15} /> Unlink</button>}<span /><button className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!valid || saving} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Database size={15} />} Save & load data</button></div></div></div>;
 }
 
 function playerPresenceDetail(player: TrackedPlayer) {
@@ -1041,19 +1153,30 @@ function TrackedPlayerCard({ player, onToggleFavorite, onOpenProfile }: { player
   return <article className="tracked-player-card">
     <div className="tracked-player-main"><LiveArtwork src={player.iconUrl} name={player.name} className="tracked-player-avatar" /><div><b>{player.name}</b><span>UID {player.uid} · Level {player.level ?? '—'}</span></div><button className={`tracked-favorite ${player.favorite ? 'active' : ''}`} aria-label={player.favorite ? `Remove ${player.name} from favorites` : `Add ${player.name} to favorites`} onClick={() => void onToggleFavorite(player)}><Star size={16} fill={player.favorite ? 'currentColor' : 'none'} /></button></div>
     <div className="tracked-player-meta"><span className={`presence-chip ${player.presence}`}><i />{playerPresenceDetail(player)}</span><div className="tracked-rank"><b>{player.rank || 'Unranked'}</b><span>{rankScoreProgress(player.rankScore, player.rank, player.rankProgress)}</span></div></div>
-    <div className="tracked-player-actions"><span>Updated {relativeTime(player.updatedAt)}</span><button className="text-button" onClick={() => void onOpenProfile(player.uid)}>Full profile <ExternalLink size={12} /></button></div>
+    <div className="tracked-player-actions">
+      <span>Updated {relativeTime(player.updatedAt)}</span>
+      <div>
+        <button className="text-button" onClick={() => void onOpenProfile(player.uid)}>Rivals Data <ExternalLink size={12} /></button>
+        <button className="text-button" onClick={() => void api.openPlayerProfile(player.uid, 'rivalsvision')}>RivalsVision <ExternalLink size={12} /></button>
+      </div>
+    </div>
   </article>;
 }
 
-function PlayerSearchPage({ query, setQuery, results, favorites, searching, refreshing, autoRefresh, onToggleAutoRefresh, onSearch, onToggleFavorite, onRefreshFavorites, onOpenProfile }: { query: string; setQuery: (value: string) => void; results: TrackedPlayer[]; favorites: TrackedPlayer[]; searching: boolean; refreshing: boolean; autoRefresh: boolean; onToggleAutoRefresh: () => void; onSearch: () => Promise<void>; onToggleFavorite: (player: TrackedPlayer) => Promise<void>; onRefreshFavorites: () => Promise<void>; onOpenProfile: (uid: string) => Promise<void> }) {
-  const presenceOrder: Record<TrackedPlayer['presence'], number> = { 'in-game': 0, 'in-team': 1, online: 2, away: 3, offline: 4 };
+function PlayerSearchPage({ query, setQuery, results, favorites, searching, refreshing, autoRefresh, autoRefreshSeconds, onToggleAutoRefresh, onSearch, onToggleFavorite, onRefreshFavorites, onOpenProfile }: { query: string; setQuery: (value: string) => void; results: TrackedPlayer[]; favorites: TrackedPlayer[]; searching: boolean; refreshing: boolean; autoRefresh: boolean; autoRefreshSeconds: number; onToggleAutoRefresh: () => void; onSearch: () => Promise<void>; onToggleFavorite: (player: TrackedPlayer) => Promise<void>; onRefreshFavorites: () => Promise<void>; onOpenProfile: (uid: string) => Promise<void> }) {
+  const presenceOrder: Record<TrackedPlayer['presence'], number> = { 'in-game': 0, 'in-team': 1, online: 2, away: 3, offline: 4, unknown: 5 };
   const orderedFavorites = [...favorites].sort((left, right) => presenceOrder[left.presence] - presenceOrder[right.presence] || left.name.localeCompare(right.name));
   return <main className="player-search-page">
-    <header className="player-search-header"><div><span className="eyebrow">RIVALS DATA PLAYERS</span><h2>Find and track players</h2><p>Search by exact name or UID, then favorite players to keep their live status close.</p></div><div className="player-search-header-actions"><button className={`player-auto-refresh ${autoRefresh ? 'active' : ''}`} disabled={!autoRefresh && query.trim().length < 2} onClick={onToggleAutoRefresh}>{autoRefresh ? <X size={14} /> : <Radio size={14} />}<span><b>{autoRefresh ? 'Stop auto search' : 'Auto search'}</b><small>{autoRefresh ? 'Searching every 3 seconds' : 'Refresh every 3 seconds'}</small></span></button><button className="secondary-button" disabled={refreshing || !favorites.length} onClick={() => void onRefreshFavorites()}>{refreshing ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Refresh favorites</button></div></header>
+    <header className="player-search-header"><div><span className="eyebrow">RIVALS DATA PLAYERS</span><h2>Find and track players</h2><p>Search by exact name or UID, then favorite players to track rank and presence.</p></div><div className="player-search-header-actions"><button className={`player-auto-refresh ${autoRefresh ? 'active' : ''}`} disabled={!autoRefresh && query.trim().length < 2} onClick={onToggleAutoRefresh}>{autoRefresh ? <X size={14} /> : <Radio size={14} />}<span><b>{autoRefresh ? 'Stop auto search' : 'Auto search'}</b><small>{autoRefresh ? 'Searching every' : 'Refresh every'} {autoRefreshSeconds} seconds</small></span></button><button className="secondary-button" disabled={refreshing || !favorites.length} onClick={() => void onRefreshFavorites()}>{refreshing ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Refresh favorites</button></div></header>
     <div className="player-search-scroll">
-      <form className="player-lookup" onSubmit={(event) => { event.preventDefault(); void onSearch(); }}><Search size={20} /><div><label htmlFor="manual-player-search">Player name or UID</label><input id="manual-player-search" value={query} onChange={(event) => { setQuery(event.target.value); if (autoRefresh) onToggleAutoRefresh(); }} placeholder="e.g. Veswa or 680173547" autoComplete="off" /></div><button className="primary-button" disabled={searching || query.trim().length < 2}>{searching ? <LoaderCircle className="spin" size={15} /> : <Search size={15} />} Search</button></form>
+      <form className="player-lookup" onSubmit={(event) => { event.preventDefault(); void onSearch(); }}>
+        <Search size={20} />
+        <div><label htmlFor="manual-player-search">Player name or UID</label><input id="manual-player-search" value={query} onChange={(event) => { setQuery(event.target.value); if (autoRefresh) onToggleAutoRefresh(); }} placeholder="e.g. Veswa or 680173547" autoComplete="off" /></div>
+        <button type="submit" className="primary-button" disabled={searching || query.trim().length < 2}>{searching ? <LoaderCircle className="spin" size={15} /> : <Search size={15} />} Search</button>
+        <button type="button" className="secondary-button" title="Open RivalsVision in your browser" onClick={() => void api.openPlayerProfile(query, 'rivalsvision')}>RivalsVision <ExternalLink size={14} /></button>
+      </form>
       <section className="tracked-section"><div className="tracked-section-heading"><div><span className="eyebrow">FAVORITES</span><h3>Player watchlist</h3></div><span>{favorites.length} saved</span></div>{orderedFavorites.length ? <div className="tracked-player-grid">{orderedFavorites.map((player) => <TrackedPlayerCard key={player.uid} player={player} onToggleFavorite={onToggleFavorite} onOpenProfile={onOpenProfile} />)}</div> : <div className="tracked-empty"><Star size={26} /><b>No favorite players yet</b><span>Search for a player and tap the star to track rank and presence here.</span></div>}</section>
-      <section className="tracked-section search-results-section"><div className="tracked-section-heading"><div><span className="eyebrow">SEARCH RESULTS</span><h3>{results.length ? `${results.length} player${results.length === 1 ? '' : 's'} found` : 'Ready to search'}</h3></div></div>{results.length ? <div className="tracked-player-grid">{results.map((player) => <TrackedPlayerCard key={player.uid} player={player} onToggleFavorite={onToggleFavorite} onOpenProfile={onOpenProfile} />)}</div> : <div className="tracked-empty compact-empty"><Users size={26} /><b>Look up any public profile</b><span>Results include current rank, score, level, and Rivals Data presence.</span></div>}</section>
+      <section className="tracked-section search-results-section"><div className="tracked-section-heading"><div><span className="eyebrow">SEARCH RESULTS</span><h3>{results.length ? `${results.length} player${results.length === 1 ? '' : 's'} found` : 'Ready to search'}</h3></div></div>{results.length ? <div className="tracked-player-grid">{results.map((player) => <TrackedPlayerCard key={player.uid} player={player} onToggleFavorite={onToggleFavorite} onOpenProfile={onOpenProfile} />)}</div> : <div className="tracked-empty compact-empty"><Users size={26} /><b>Look up any public profile</b><span>Results include rank, score, level, and presence when available.</span></div>}</section>
     </div>
   </main>;
 }
@@ -1195,13 +1318,16 @@ function SettingsPage({ extension, launcherSkip, updateStatus, preferences, onBa
     </div>
 
     <div className="integration-block connection-settings-block">
-      <div className="integration-heading"><Database size={16} /><div><b>Rivals Data connection</b><span>Choose how Rival Shift loads rank, matches, heroes, and proficiency</span></div><i className={preferences.rivalsDataMode === 'api' || extension.connected ? 'ok' : ''} /></div>
+      <div className="integration-heading"><Database size={16} /><div><b>Rivals Data connection</b><span>Choose how Rival Shift loads rank, matches, heroes, and proficiency</span></div><i className={preferences.rivalsDataMode !== 'extension' || extension.connected ? 'ok' : ''} /></div>
       <div className="connection-mode-grid" role="radiogroup" aria-label="Rivals Data connection">
         <button type="button" className={preferences.rivalsDataMode === 'api' ? 'active' : ''} role="radio" aria-checked={preferences.rivalsDataMode === 'api'} onClick={() => void onSetPreference('rivalsDataMode', 'api')}><span className="connection-mode-icon"><Database size={18} /></span><span className="connection-mode-copy"><b>SDK API</b><small>Direct JSON profiles and live lobbies. No extension.</small></span><span className="connection-mode-check"><Check size={12} /></span></button>
         <button type="button" className={preferences.rivalsDataMode === 'extension' ? 'active' : ''} role="radio" aria-checked={preferences.rivalsDataMode === 'extension'} onClick={() => void onSetPreference('rivalsDataMode', 'extension')}><span className="connection-mode-icon"><Puzzle size={18} /></span><span className="connection-mode-copy"><b>Browser extension</b><small>Browser-backed profiles and live lobbies.</small></span><span className="connection-mode-check"><Check size={12} /></span></button>
+        <button type="button" className={preferences.rivalsDataMode === 'rivalsvision' ? 'active' : ''} role="radio" aria-checked={preferences.rivalsDataMode === 'rivalsvision'} onClick={() => void onSetPreference('rivalsDataMode', 'rivalsvision')}><span className="connection-mode-icon"><Activity size={18} /></span><span className="connection-mode-copy"><b>RivalsVision</b><small>Direct public profile data by UID.</small></span><span className="connection-mode-check"><Check size={12} /></span></button>
       </div>
       {preferences.rivalsDataMode === 'api'
         ? <div className="connection-summary ready"><i /><div><b>SDK API ready</b><span>Profiles, favorites, match history, and live lobby data are available.</span></div></div>
+        : preferences.rivalsDataMode === 'rivalsvision'
+          ? <div className="connection-summary ready"><i /><div><b>RivalsVision selected</b><span>Profiles, favorites by UID, and live lobbies from RivalsVision. Name search uses Rivals Data.</span></div></div>
         : <div className="connection-extension-panel"><div className={`connection-summary ${extension.connected ? 'ready' : 'error'}`}><i /><div><b>{extension.connected ? 'Extension connected' : 'Extension not connected'}</b><span>{extension.message}</span></div></div><div className="connection-extension-actions"><BrowserSupport compact /><span className="extension-path" title={extension.extensionPath}>{extension.extensionPath || 'Extension folder unavailable'}</span><button className="secondary-button compact" onClick={() => void onOpenExtensionFolder()}>Show folder</button><button className="text-button" onClick={() => void onRefreshExtension()}><RefreshCw size={13} /> Recheck</button></div></div>}
     </div>
 
@@ -1236,7 +1362,11 @@ function SettingsPage({ extension, launcherSkip, updateStatus, preferences, onBa
       <div className="integration-heading"><Download size={16} /><div><b>Automatic updates</b><span>Keep Rival Shift current with signed release packages</span></div><i className={preferences.autoUpdates && updateStatus.configured ? 'ok' : ''} /></div>
       <label className="toggle-row integration-toggle"><div><b>Download updates automatically</b><span>{preferences.autoUpdates ? 'Check at startup and every six hours while Rival Shift is running.' : 'Off — this installation will stay on its current version.'}</span></div><input type="checkbox" checked={preferences.autoUpdates} onChange={(event) => void onSetPreference('autoUpdates', event.target.checked)} /><i /></label>
       <div className={`update-status-card state-${updateStatus.state}`}><span className="update-status-icon">{updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available' ? <LoaderCircle className="spin" size={16} /> : updateStatus.state === 'downloaded' ? <Check size={16} /> : <Download size={16} />}</span><div><b>{updateStatus.state === 'downloaded' ? `Version ${updateStatus.availableVersion} ready` : updateStatus.state === 'not-available' ? `Rival Shift ${updateStatus.currentVersion} is current` : updateStatus.state === 'unconfigured' ? 'Release feed required' : updateStatus.state === 'disabled' ? 'Updates are off' : updateStatus.state === 'error' ? 'Update check failed' : updateStatus.state === 'downloading' ? `Downloading ${Math.round(updateStatus.progress ?? 0)}%` : updateStatus.state === 'checking' ? 'Checking for updates' : 'Update service ready'}</b><span>{updateStatus.message}</span>{updateStatus.state === 'downloading' && <i className="update-progress"><i style={{ width: `${updateStatus.progress ?? 0}%` }} /></i>}</div><div className="update-status-actions">{updateStatus.state === 'downloaded' ? <button className="primary-button compact" onClick={() => void onInstallUpdate()}><Power size={13} /> Restart & install</button> : <button className="secondary-button compact" disabled={!preferences.autoUpdates || !updateStatus.configured || updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available'} onClick={() => void onCheckUpdates()}><RefreshCw size={13} /> Check now</button>}</div></div>
-      <details className="update-changelog" open><summary><span><History size={13} /> What’s new in 0.9.51</span><ChevronDown size={14} /></summary><div><span><Check size={11} /> Rivals Data verification opens reliably when protected requests stall</span><span><Check size={11} /> Verification stays visible until the API request succeeds</span><span><Check size={11} /> Destroyed Electron browser sessions recover without leaking internal errors</span><span><Check size={11} /> API refresh deadlines now allow the full verification flow to finish</span></div></details>
+      <details className="update-changelog" open><summary><span><History size={13} /> What’s new in 0.9.52</span><ChevronDown size={14} /></summary>
+        <div><span><Check size={11} /> RivalsVision is now the default data connection</span>
+          <span><Check size={11} /> Live game shows parties, match history and draft advice</span>
+          <span><Check size={11} /> Overall peak includes historical season ranks</span></div>
+      </details>
       {!updateStatus.configured && <div className="privacy-note"><ShieldCheck size={16} /><span>The updater is safely inactive until a release feed is embedded during packaging.</span></div>}
     </div>
 
@@ -1332,7 +1462,40 @@ function LiveSignal({ state }: { state: Exclude<LiveVisualState, 'live'> }) {
   return <div className={`live-signal ${state}`} role="img" aria-label={label}><LiveStateIcon state={state} size={27} /></div>;
 }
 
-function LiveGamePage({ account, profile, snapshot, loading, searching, onStart, onStop, onRefresh, onRecheck, onForceRefresh, onAccounts }: { account?: SteamAccount; profile?: RivalProfile; snapshot: LiveMatchSnapshot | null; loading: boolean; searching: boolean; onStart: () => void; onStop: () => void; onRefresh: () => void; onRecheck: () => void; onForceRefresh: () => void; onAccounts: () => void }) {
+type LiveGameProps = {
+  account?: SteamAccount;
+  profile?: RivalProfile;
+  snapshot: LiveMatchSnapshot | null;
+  loading: boolean;
+  searching: boolean;
+  onStart: () => void;
+  onStop: () => void;
+  onRefresh: () => void;
+  onRecheck: () => void;
+  onForceRefresh: () => void;
+  onAccounts: () => void;
+};
+
+function LiveGameActions({ snapshot, searching, onRecheck, onStop, onAccounts }: Pick<LiveGameProps, 'snapshot' | 'searching' | 'onRecheck' | 'onStop' | 'onAccounts'>) {
+  const maskedNames = hasMaskedLivePlayerNames(snapshot);
+  return <div className="live-page-actions">
+    {snapshot?.status === 'in-game'
+      ? maskedNames ? <span className="manual-check-pill hidden-name-lock"><LockKeyhole size={11} /> NAME REVEAL LOCKED</span>
+        : <button className="manual-check-pill recheck" onClick={onRecheck}><RefreshCw size={11} /> CHECK NEXT MATCH</button>
+      : searching ? <button className="manual-check-pill stop-search" onClick={onStop}><X size={11} /> STOP SEARCHING</button>
+        : <span className="manual-check-pill"><Radio size={11} /> READY</span>}
+    <button className="secondary-button" onClick={onAccounts}><ChevronRight className="back-chevron" size={15} /> Accounts</button>
+  </div>;
+}
+
+function LiveGamePage(props: LiveGameProps) {
+  return <main className="live-game-page">
+    <header className="settings-header live-page-header"><div><span className="eyebrow">CURRENT SESSION</span><h2>Live game</h2><p>Lobby intelligence for the Steam account that is active right now.</p></div><LiveGameActions {...props} /></header>
+    <div className="live-game-scroll"><LiveGameBoard {...props} /></div>
+  </main>;
+}
+
+function LiveGameBoard({ account, profile, snapshot, loading, searching, onStart, onStop, onRefresh, onForceRefresh, onAccounts }: LiveGameProps) {
   const name = profile?.inGameName || account?.personaName || 'Current session';
   const visualState: LiveVisualState = loading ? 'checking' : snapshot?.status === 'in-game' ? 'live' : snapshot?.status === 'offline' ? 'offline' : 'idle';
   const maskedNames = hasMaskedLivePlayerNames(snapshot);
@@ -1342,8 +1505,7 @@ function LiveGamePage({ account, profile, snapshot, loading, searching, onStart,
   const detailedPlayers = livePlayers.filter((player) => (player.heroStats?.length ?? 0) + (player.proficiency?.length ?? 0) + (player.recentResults?.length ?? 0) > 0).length;
   const teamAverages = snapshot?.teams.map((team) => team.averageRankScore).filter((score): score is number => score != null) ?? [];
   const skillGap = teamAverages.length === 2 ? Math.abs(teamAverages[0] - teamAverages[1]) : undefined;
-  return <main className="live-game-page"><header className="settings-header live-page-header"><div><span className="eyebrow">CURRENT SESSION</span><h2>Live game</h2><p>Lobby intelligence for the Steam account that is active right now.</p></div><div className="live-page-actions">{snapshot?.status === 'in-game' ? maskedNames ? <span className="manual-check-pill hidden-name-lock"><LockKeyhole size={11} /> NAME REVEAL LOCKED</span> : <button className="manual-check-pill recheck" onClick={onRecheck}><RefreshCw size={11} /> CHECK NEXT MATCH</button> : searching ? <button className="manual-check-pill stop-search" onClick={onStop}><X size={11} /> STOP SEARCHING</button> : <span className="manual-check-pill"><Radio size={11} /> READY</span>}<button className="secondary-button" onClick={onAccounts}><ChevronRight className="back-chevron" size={15} /> Accounts</button></div></header><div className="live-game-scroll">
-    {!account ? <div className="live-page-empty"><Gamepad2 size={30} /><h3>No active Steam session</h3><p>Open Steam with a remembered account, then refresh Rival Shift.</p><button className="secondary-button" onClick={onAccounts}>View accounts</button></div>
+  return !account ? <div className="live-page-empty"><Gamepad2 size={30} /><h3>No active Steam session</h3><p>Open Steam with a remembered account, then refresh Rival Shift.</p><button className="secondary-button" onClick={onAccounts}>View accounts</button></div>
       : !profile?.uid ? <div className="live-page-empty"><Link2 size={30} /><h3>Link the current account first</h3><p>{account.personaName} needs a Marvel Rivals UID before Rival Shift can check Rivals Data.</p><button className="primary-button" onClick={onAccounts}>Link current account</button></div>
       : <section className="live-game-board">
     <div className="live-modal-heading"><div className={`modal-icon live-heading-icon ${visualState}`}><LiveStateIcon state={visualState} /></div><div><span className="eyebrow">LIVE MATCH · RIVALS DATA</span><h2>{name}</h2><p>{snapshot?.status === 'in-game' ? `${snapshot.mode || 'Live match'} · ${snapshot.elapsed || 'Live now'}` : 'Current game status and lobby details'}</p></div>{snapshot?.status === 'in-game' && <div className="live-heading-actions"><button className="live-refresh-now" disabled={loading} onClick={onRefresh}>{loading ? <LoaderCircle className="spin" size={12} /> : <RefreshCw size={12} />} Refresh</button><span className="live-status-pill"><i /> LIVE</span></div>}</div>
@@ -1360,8 +1522,7 @@ function LiveGamePage({ account, profile, snapshot, loading, searching, onStart,
       : snapshot ? <div className="live-teams">{snapshot.teams.map((team, teamIndex) => { const records = team.players.filter((player) => player.winRate != null); const averageWinRate = records.length ? Math.round(records.reduce((sum, player) => sum + (player.winRate ?? 0), 0) / records.length) : undefined; const grouped = team.players.filter((player) => player.inParty).length; return <section className={`live-team team-${teamIndex + 1}`} key={team.name}><header><div><span>{teamIndex === 0 ? 'Tracked team' : 'Opponents'}</span><b>{team.players.length} PLAYERS · AVG {team.averageRankScore ?? '-'} RS</b></div><div className="live-team-insights"><small>{averageWinRate != null ? `${averageWinRate}% AVG WR` : 'WR N/A'}</small><small>{grouped} PARTY</small><strong className={(team.projectedChange ?? 0) >= 0 ? 'positive' : 'negative'}>{team.projectedChange != null ? `${team.projectedChange > 0 ? '+' : ''}${team.projectedChange}` : '-'}</strong></div></header><div className="live-player-labels"><span>PLAYER</span><span>CURRENT RANK</span><span>RECORD</span><span>TOP HEROES</span></div>{team.players.map((player) => <LivePlayerRow player={player} tracked={player.uid === profile?.uid} key={`${team.name}-${player.uid || player.name}`} />)}</section>; })}</div>
       : <div className="live-ready"><LiveSignal state="idle" /><h3>Ready to search</h3><p>Rival Shift will keep checking Rivals Data until you stop the search manually.</p><button className="primary-button" onClick={onStart}><Radio size={15} /> Start live-game search</button></div>}
     {snapshot?.status === 'in-game' && <div className="live-modal-footer"><span>{maskedNames ? (loading ? 'Refreshing hidden names now · this continues until every name is visible' : 'Hidden names found · mandatory refresh again in 15 seconds') : `Captured ${relativeTime(snapshot.checkedAt)} · all player names are visible`}</span><span className="live-lock-note">{maskedNames ? <><RefreshCw className={loading ? 'spin' : ''} size={11} /> REVEALING NAMES</> : <><LockKeyhole size={11} /> LOBBY SNAPSHOT</>}</span></div>}
-  </section>}
-  </div></main>;
+  </section>;
 }
 
 function matchAgeHours(timeAgo: string) {
@@ -1400,5 +1561,5 @@ function UpdateReadyModal({ version, installing, onLater, onInstall }: { version
 }
 
 function AboutModal({ onClose }: { onClose: () => void }) {
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-card about-modal"><div className="modal-icon"><Sparkles /></div><button className="modal-close" onClick={onClose}><X size={18} /></button><span className="eyebrow">RIVAL SHIFT v0.9.51</span><h2>Focused Marvel Rivals switching.</h2><p className="modal-lead">Steam switching follows the open-source TcNo Account Switcher approach. No passwords are stored. Linked identities and cached stats persist in app data.</p><div className="about-points"><div><ShieldCheck /><span><b>Safe local state</b>Backs up loginusers.vdf before every switch.</span></div><div><Gamepad2 /><span><b>Steam-native logic</b>Updates remembered account state and registry values.</span></div><div><Heart /><span><b>Live-tested data</b>Loads a verified source without bypassing site security.</span></div></div><div className="modal-actions"><span /><button className="primary-button" onClick={onClose}>Got it</button></div></div></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-card about-modal"><div className="modal-icon"><Sparkles /></div><button className="modal-close" onClick={onClose}><X size={18} /></button><span className="eyebrow">RIVAL SHIFT v0.9.52</span><h2>Focused Marvel Rivals switching.</h2><p className="modal-lead">Steam switching follows the open-source TcNo Account Switcher approach. No passwords are stored. Linked identities and cached stats persist in app data.</p><div className="about-points"><div><ShieldCheck /><span><b>Safe local state</b>Backs up loginusers.vdf before every switch.</span></div><div><Gamepad2 /><span><b>Steam-native logic</b>Updates remembered account state and registry values.</span></div><div><Heart /><span><b>Live-tested data</b>Loads a verified source without bypassing site security.</span></div></div><div className="modal-actions"><span /><button className="primary-button" onClick={onClose}>Got it</button></div></div></div>;
 }

@@ -1,3 +1,5 @@
+import type { PlayerProfileSource, RivalsVisionLiveReply } from '../electron/data-sources';
+
 export type SteamAccount = {
   steamId64: string;
   accountName: string;
@@ -8,9 +10,9 @@ export type SteamAccount = {
   remembered: boolean;
 };
 
-export type RivalsDataMode = 'extension' | 'api';
+export type RivalsDataMode = 'extension' | 'api' | 'rivalsvision';
 
-export type PlayerPresence = 'online' | 'in-team' | 'in-game' | 'away' | 'offline';
+export type PlayerPresence = 'online' | 'in-team' | 'in-game' | 'away' | 'offline' | 'unknown';
 
 export type TrackedPlayer = {
   uid: string;
@@ -320,7 +322,7 @@ export type RivalShiftApi = {
   getHiddenAccounts(): Promise<string[]>;
   hideAccount(steamId64: string): Promise<string[]>;
   restoreHiddenAccounts(steamId64s: string[]): Promise<string[]>;
-  openPlayerProfile(uid: string): Promise<void>;
+  openPlayerProfile(uid: string, source?: PlayerProfileSource): Promise<void>;
   openDiscordInvite(): Promise<void>;
   copyText(text: string): Promise<void>;
   syncProfile(steamId64: string, scope?: 'summary' | 'full'): Promise<RivalProfile>;
@@ -334,6 +336,9 @@ export type RivalShiftApi = {
   refreshPostMatchPlayers(players: Array<Pick<TrackedPlayer, 'uid' | 'name'>>): Promise<TrackedPlayer[]>;
   checkLiveMatch(steamId64: string, forceRefresh?: boolean): Promise<LiveMatchSnapshot>;
   restartLiveMatch(steamId64: string): Promise<LiveMatchSnapshot>;
+  checkRivalsVisionLive?(steamId64: string): Promise<RivalsVisionLiveReply>;
+  stopRivalsVisionLive?(uid: string): Promise<void>;
+  takeRivalsVisionNotice(): Promise<boolean>;
   getPreferences(): Promise<AppPreferences>;
   setPreference<K extends keyof AppPreferences>(key: K, value: AppPreferences[K]): Promise<AppPreferences>;
   getUpdateStatus(): Promise<AppUpdateStatus>;
