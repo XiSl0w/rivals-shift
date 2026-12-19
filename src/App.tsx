@@ -177,8 +177,8 @@ export function App() {
       setBulkRefreshing(true);
     }
     try {
-      const [steam, linked, savedPath, launcherSkip, extension, savedPreferences, running, savedPlayers, updater, hidden] = await Promise.all([
-        api.listAccounts(), api.getProfiles(), api.getStoragePath(), api.getLauncherSkipStatus(), api.getRivalsDataExtensionStatus(), api.getPreferences(), api.isGameRunning(), api.getFavoritePlayers(), api.getUpdateStatus(), api.getHiddenAccounts(),
+      const [steam, linked, savedPath, launcherSkip, extension, savedPreferences, running, savedPlayers, hidden] = await Promise.all([
+        api.listAccounts(), api.getProfiles(), api.getStoragePath(), api.getLauncherSkipStatus(), api.getRivalsDataExtensionStatus(), api.getPreferences(), api.isGameRunning(), api.getFavoritePlayers(), api.getHiddenAccounts(),
       ]);
       setSnapshot(steam);
       setProfiles(linked);
@@ -188,7 +188,6 @@ export function App() {
       setPreferences(savedPreferences);
       setGameRunning(running);
       setFavoritePlayers(savedPlayers);
-      setUpdateStatus(updater);
       setHiddenAccounts(hidden);
       setSelectedId((current) => current && steam.accounts.some((account) => account.steamId64 === current && !hidden.includes(account.steamId64))
         ? current
@@ -257,7 +256,23 @@ export function App() {
   useEffect(() => { document.documentElement.dataset.theme = preferences.theme; }, [preferences.theme]);
   useEffect(() => { void api.isWindowMaximized().then(setWindowMaximized); return api.onWindowMaximized(setWindowMaximized); }, []);
   useEffect(() => api.onPreferencesChanged(setPreferences), []);
-  useEffect(() => api.onUpdateStatus(setUpdateStatus), []);
+  useEffect(() => {
+    // A newer event takes precedence over the initial IPC snapshot.
+    let awaitingInitialStatus = true;
+    const unsubscribe = api.onUpdateStatus((status) => {
+      awaitingInitialStatus = false;
+      setUpdateStatus(status);
+    });
+    void api.getUpdateStatus().then((status) => {
+      if (awaitingInitialStatus) setUpdateStatus(status);
+    }).catch(() => {
+      if (awaitingInitialStatus) setToast('Could not read update status.');
+    });
+    return () => {
+      awaitingInitialStatus = false;
+      unsubscribe();
+    };
+  }, []);
   useEffect(() => api.onGameLaunchReminder(setToast), []);
   useEffect(() => {
     let active = true;
@@ -556,7 +571,6 @@ export function App() {
   const updatePreference = async <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => {
     try {
       setPreferences(await api.setPreference(key, value));
-      if (key === 'autoUpdates') setUpdateStatus(await api.getUpdateStatus());
     }
     catch (error) { setToast(error instanceof Error ? error.message : 'Could not update the setting.'); }
   };
@@ -805,7 +819,7 @@ export function App() {
         onOpenPreview={(uid) => api.openPlayerProfile(uid, 'rivalsvision-live')}
         onAccounts={() => setActiveTab('accounts')}
       /> : <LiveGamePage {...liveGameProps} />
-    ) : activeTab === 'post-match' ? <PostMatchPage capturedPlayers={postMatchSourcePlayers(lastCapturedMatch)} selectedUids={postMatchSelectedUids} players={postMatchPlayers} looking={postMatchLooking} refreshing={postMatchRefreshing} onTogglePlayer={togglePostMatchPlayer} onSelectAll={() => setPostMatchSelectedUids(postMatchSourcePlayers(lastCapturedMatch).map((player) => player.uid))} onClearSelection={() => setPostMatchSelectedUids([])} onStart={startPostMatchLookup} onStop={stopPostMatchLookup} /> : <SettingsPage extension={extensionStatus} launcherSkip={launcherSkipStatus} updateStatus={updateStatus} preferences={preferences} onBack={() => setActiveTab('accounts')} onOpenDiscord={() => api.openDiscordInvite()} onRefreshExtension={async () => setExtensionStatus(await api.getRivalsDataExtensionStatus())} onOpenExtensionFolder={() => api.openRivalsDataExtensionFolder()} onSetLauncherSkip={async (enabled) => { try { const status = await api.setLauncherSkip(enabled); setLauncherSkipStatus(status); setToast(status.message); } catch (error) { setToast(error instanceof Error ? error.message : 'Could not change launcher skip.'); } }} onSetPreference={updatePreference} onCheckUpdates={async () => setUpdateStatus(await api.checkForUpdates())} onInstallUpdate={() => api.installUpdate()} onBackup={() => setModal('backup')} />}
+    ) : activeTab === 'post-match' ? <PostMatchPage capturedPlayers={postMatchSourcePlayers(lastCapturedMatch)} selectedUids={postMatchSelectedUids} players={postMatchPlayers} looking={postMatchLooking} refreshing={postMatchRefreshing} onTogglePlayer={togglePostMatchPlayer} onSelectAll={() => setPostMatchSelectedUids(postMatchSourcePlayers(lastCapturedMatch).map((player) => player.uid))} onClearSelection={() => setPostMatchSelectedUids([])} onStart={startPostMatchLookup} onStop={stopPostMatchLookup} /> : <SettingsPage extension={extensionStatus} launcherSkip={launcherSkipStatus} updateStatus={updateStatus} preferences={preferences} onBack={() => setActiveTab('accounts')} onOpenDiscord={() => api.openDiscordInvite()} onRefreshExtension={async () => setExtensionStatus(await api.getRivalsDataExtensionStatus())} onOpenExtensionFolder={() => api.openRivalsDataExtensionFolder()} onSetLauncherSkip={async (enabled) => { try { const status = await api.setLauncherSkip(enabled); setLauncherSkipStatus(status); setToast(status.message); } catch (error) { setToast(error instanceof Error ? error.message : 'Could not change launcher skip.'); } }} onSetPreference={updatePreference} onCheckUpdates={async () => { await api.checkForUpdates().catch(() => setToast('Could not check for updates.')); }} onInstallUpdate={() => api.installUpdate()} onBackup={() => setModal('backup')} />}
 
     {modal === 'link' && selected && <ProfileModal account={selected} profile={profile} storagePath={storagePath} onClose={() => setModal(null)} onSave={async (next) => {
       const saved = await api.saveProfile(next);
@@ -1362,7 +1376,7 @@ function SettingsPage({ extension, launcherSkip, updateStatus, preferences, onBa
     </div>
 
     <div className="integration-block update-settings-block">
-      <div className="integration-heading"><Download size={16} /><div><b>Automatic updates</b><span>Keep Rival Shift current with signed release packages</span></div><i className={preferences.autoUpdates && updateStatus.configured ? 'ok' : ''} /></div>
+      <div className="integration-heading"><Download size={16} /><div><b>Automatic updates</b><span>Keep Rival Shift current with the latest release</span></div><i className={preferences.autoUpdates && updateStatus.configured ? 'ok' : ''} /></div>
       <label className="toggle-row integration-toggle"><div><b>Download updates automatically</b><span>{preferences.autoUpdates ? 'Check at startup and every six hours while Rival Shift is running.' : 'Off — this installation will stay on its current version.'}</span></div><input type="checkbox" checked={preferences.autoUpdates} onChange={(event) => void onSetPreference('autoUpdates', event.target.checked)} /><i /></label>
       <div className={`update-status-card state-${updateStatus.state}`}><span className="update-status-icon">{updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available' ? <LoaderCircle className="spin" size={16} /> : updateStatus.state === 'downloaded' ? <Check size={16} /> : <Download size={16} />}</span><div><b>{updateStatus.state === 'downloaded' ? `Version ${updateStatus.availableVersion} ready` : updateStatus.state === 'not-available' ? `Rival Shift ${updateStatus.currentVersion} is current` : updateStatus.state === 'unconfigured' ? 'Release feed required' : updateStatus.state === 'disabled' ? 'Updates are off' : updateStatus.state === 'error' ? 'Update check failed' : updateStatus.state === 'downloading' ? `Downloading ${Math.round(updateStatus.progress ?? 0)}%` : updateStatus.state === 'checking' ? 'Checking for updates' : 'Update service ready'}</b><span>{updateStatus.message}</span>{updateStatus.state === 'downloading' && <i className="update-progress"><i style={{ width: `${updateStatus.progress ?? 0}%` }} /></i>}</div><div className="update-status-actions">{updateStatus.state === 'downloaded' ? <button className="primary-button compact" onClick={() => void onInstallUpdate()}><Power size={13} /> Restart & install</button> : <button className="secondary-button compact" disabled={!preferences.autoUpdates || !updateStatus.configured || updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available'} onClick={() => void onCheckUpdates()}><RefreshCw size={13} /> Check now</button>}</div></div>
       <details className="update-changelog" open><summary><span><History size={13} /> What’s new in 0.9.53</span><ChevronDown size={14} /></summary>

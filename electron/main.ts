@@ -165,7 +165,6 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   });
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on('checking-for-update', () => publishUpdateStatus(updaterStatus('checking', 'Checking the release feed for a newer version.')));
   autoUpdater.on('update-available', (info) => { if (updaterEnabled) publishUpdateStatus(updaterStatus('available', `Rival Shift ${info.version} is available and downloading.`, { availableVersion: info.version })); });
   autoUpdater.on('download-progress', (progress) => { if (updaterEnabled) publishUpdateStatus(updaterStatus('downloading', `Downloading Rival Shift ${updateStatus.availableVersion ?? ''}…`, { availableVersion: updateStatus.availableVersion, progress: Math.max(0, Math.min(100, progress.percent)) })); });
   autoUpdater.on('update-not-available', () => { if (updaterEnabled) publishUpdateStatus(updaterStatus('not-available', 'You are running the latest available version.')); });
@@ -193,8 +192,27 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       publishUpdateStatus(status);
       return status;
     }
-    const result = await autoUpdater.checkForUpdates();
-    updateCancellation = result?.cancellationToken ?? null;
+    if (['checking', 'available', 'downloading', 'downloaded'].includes(updateStatus.state)) return updateStatus;
+    publishUpdateStatus(updaterStatus('checking', 'Checking the release feed for a newer version.'));
+    const deadline = AbortSignal.timeout(30_000);
+    try {
+      const check = autoUpdater.checkForUpdates();
+      // The updater emits download errors separately. Always observe the promise,
+      // even if the metadata request completes after our deadline.
+      void check.then((result) => result?.downloadPromise).catch(() => undefined);
+      const result = await settleWithSignal(check, deadline);
+      updateCancellation = result?.cancellationToken ?? null;
+    } catch (error) {
+      if (deadline.aborted) {
+        // Release the updater's cached in-flight request so Check now can retry.
+        void autoUpdater.netSession.closeAllConnections().catch(() => undefined);
+      }
+      if (updaterEnabled && updateStatus.state === 'checking') {
+        const message = deadline.aborted ? 'Update check timed out. Select Check now to retry.'
+          : error instanceof Error ? error.message : 'The update check failed.';
+        publishUpdateStatus(updaterStatus('error', message));
+      }
+    }
     return updateStatus;
   };
   const configureUpdates = async (preferences: AppPreferences, checkNow = false) => {
