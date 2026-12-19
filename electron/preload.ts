@@ -1,4 +1,4 @@
-import { clipboard, contextBridge, ipcRenderer } from 'electron';
+import { clipboard, contextBridge, ipcRenderer, webFrame } from 'electron';
 import type { PlayerProfileSource, RivalsVisionLiveReply } from './data-sources';
 import type { AppPreferences, AppPrompt, AppUpdateStatus, DiscordLivePresence, DiscordStatus, LauncherSkipStatus, LiveMatchSnapshot, RivalProfile, RivalsDataExtensionStatus, SteamSnapshot, TopSniperPlayer, TrackedPlayer } from './types';
 
@@ -24,6 +24,8 @@ ipcRenderer.on('game-launch:reminder', (_event, message: string) => {
 });
 
 contextBridge.exposeInMainWorld('rivalShift', {
+  getZoomFactor: () => webFrame.getZoomFactor(),
+  setZoomFactor: (factor: number) => webFrame.setZoomFactor(factor),
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: (): Promise<boolean> => ipcRenderer.invoke('window:toggle-maximize'),
   closeWindow: (): Promise<void> => ipcRenderer.invoke('window:close'),

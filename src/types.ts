@@ -305,6 +305,8 @@ export type RivalsDataExtensionStatus = {
 };
 
 export type RivalShiftApi = {
+  getZoomFactor(): number;
+  setZoomFactor(factor: number): void;
   minimizeWindow(): Promise<void>;
   toggleMaximizeWindow(): Promise<boolean>;
   closeWindow(): Promise<void>;

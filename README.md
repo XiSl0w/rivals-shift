@@ -15,6 +15,7 @@ Rival Shift is a Windows-first Electron account switcher focused on **Marvel Riv
 - Saves rank snapshots and presents rank gains/losses plus daily and weekly performance summaries.
 - Can export and import password-protected `.rsbackup` files encrypted with AES-256-GCM.
 - Can monitor linked profiles in the background and show a desktop notification when a new match is detected.
+- Adjust app zoom in Settings or use Ctrl + Plus, Ctrl + Minus, and Ctrl + 0 to reset.
 - Orders accounts by competitive rank by default, with rank-tier filtering and alternate sorting by favorites, win rate, level, recent use, or name.
 - Provides a one-click Quick Launch action on every account card; it launches the current account or switches and launches another account immediately.
 - Includes a cross-account hero intelligence dashboard.
@@ -32,7 +33,7 @@ Rival Shift is a Windows-first Electron account switcher focused on **Marvel Riv
 
 ## Installation and sharing
 
-Run `release/Rival Shift Setup 0.9.52.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
+Run `release/Rival Shift Setup 0.9.53.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
 
 For public distribution, share the setup executable together with the project license and third-party notices, publish a SHA-256 checksum, and use a trusted Windows code-signing certificate so SmartScreen can identify the publisher. Keep the source-code offer/repository available as required by GPL-3.0.
 

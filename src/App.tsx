@@ -4,6 +4,7 @@ import {
   Keyboard, Link2, LoaderCircle, LockKeyhole, LogOut, Maximize2, Minimize2, Monitor, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Power, Radio, RefreshCw,
   Palette, Puzzle, Search, Settings, ShieldCheck, SkipForward, SlidersHorizontal, Sparkles, Star, Swords, TrendingUp, Unlink, Upload, UserPlus, Users, X, Zap,
 } from 'lucide-react';
+import { ZoomControl } from './ZoomControl';
 import { demoApi } from './demo';
 import type { AppPreferences, AppPrompt, AppUpdateStatus, DiscordLivePresence, HeroPerformance, LauncherSkipStatus, LiveMatchPlayer, LiveMatchSnapshot, MatchSummary, RivalProfile, RivalsDataExtensionStatus, SteamAccount, SteamSnapshot, TopSniperPlayer, TrackedPlayer } from './types';
 import { shortRankName } from './rank-format';
@@ -124,7 +125,7 @@ export function App() {
   const [launcherSkipStatus, setLauncherSkipStatus] = useState<LauncherSkipStatus>({ available: false, enabled: false, message: 'Checking Marvel Rivals installation...' });
   const [extensionStatus, setExtensionStatus] = useState<RivalsDataExtensionStatus>({ connected: false, lastSeen: null, extensionPath: '', pendingJobs: 0, message: 'Checking Rivals Data extension...' });
   const [preferences, setPreferences] = useState<AppPreferences>({ theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' });
-  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus>({ enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.52', message: 'Checking update configuration…' });
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus>({ enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.53', message: 'Checking update configuration…' });
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState('');
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [showVisionNotice, setShowVisionNotice] = useState(false);
@@ -746,7 +747,7 @@ export function App() {
           {!loading && accounts.map((account, index) => <AccountCard key={account.steamId64} account={account} profile={profiles[account.steamId64]} active={selectedId === account.steamId64} index={index} refreshState={accountRefreshStates[account.steamId64]} launching={quickLaunching === account.steamId64} launchDisabled={Boolean(quickLaunching) || bulkRefreshing || (account.currentSession && gameRunning)} onClick={() => setSelectedId(account.steamId64)} onOpen={() => { setSelectedId(account.steamId64); setAccountView('details'); }} onFavorite={() => void toggleFavorite(account, profiles[account.steamId64])} onGroup={() => setGroupEditor(account)} onRemove={() => setRemoveAccount(account)} onQuickLaunch={() => void quickLaunchAccount(account)} />)}
           {!loading && !accounts.length && <div className="empty-list"><Gamepad2 size={26} /><b>No accounts found</b><span>{search || rankFilter !== 'all' ? 'No account matches your search and filters.' : 'Add a Steam login, select Remember me, then refresh.'}</span>{!search && rankFilter === 'all' && <button className="primary-button compact" onClick={() => void addSteamAccount()}><UserPlus size={14} /> Add Steam account</button>}</div>}
         </div>
-        <footer className="pane-footer"><span className="status-dot" />{snapshot.steamRoot ? 'Steam connected' : 'Steam not detected'}{hiddenAccounts.length > 0 && <button className="footer-presence" onClick={() => setModal('restore')}><RefreshCw size={11} /> Restore {hiddenAccounts.length} removed</button>}<button className="footer-presence" onClick={() => setActiveTab('settings')}><Settings size={11} /> Settings</button><span>v0.9.52</span></footer>
+        <footer className="pane-footer"><span className="status-dot" />{snapshot.steamRoot ? 'Steam connected' : 'Steam not detected'}{hiddenAccounts.length > 0 && <button className="footer-presence" onClick={() => setModal('restore')}><RefreshCw size={11} /> Restore {hiddenAccounts.length} removed</button>}<button className="footer-presence" onClick={() => setActiveTab('settings')}><Settings size={11} /> Settings</button><span>v0.9.53</span></footer>
       </section> :
 
       <section className="detail-pane account-detail-page">
@@ -1311,6 +1312,8 @@ function SettingsPage({ extension, launcherSkip, updateStatus, preferences, onBa
       </div>
     </div>
 
+    <ZoomControl />
+
     <div className="integration-block privacy-settings-block">
       <div className="integration-heading"><LockKeyhole size={16} /><div><b>Privacy mode</b><span>Protect account identities while streaming or sharing your screen</span></div><i className={preferences.privacyMode ? 'ok' : ''} /></div>
       <label className="toggle-row integration-toggle"><div><b>Hide player names and UIDs</b><span>{preferences.privacyMode ? 'Protected — identity text and player avatars are obscured throughout the app.' : 'Names and account identifiers are currently visible.'}</span></div><input type="checkbox" checked={preferences.privacyMode} onChange={(event) => void onSetPreference('privacyMode', event.target.checked)} /><i /></label>
@@ -1362,10 +1365,9 @@ function SettingsPage({ extension, launcherSkip, updateStatus, preferences, onBa
       <div className="integration-heading"><Download size={16} /><div><b>Automatic updates</b><span>Keep Rival Shift current with signed release packages</span></div><i className={preferences.autoUpdates && updateStatus.configured ? 'ok' : ''} /></div>
       <label className="toggle-row integration-toggle"><div><b>Download updates automatically</b><span>{preferences.autoUpdates ? 'Check at startup and every six hours while Rival Shift is running.' : 'Off — this installation will stay on its current version.'}</span></div><input type="checkbox" checked={preferences.autoUpdates} onChange={(event) => void onSetPreference('autoUpdates', event.target.checked)} /><i /></label>
       <div className={`update-status-card state-${updateStatus.state}`}><span className="update-status-icon">{updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available' ? <LoaderCircle className="spin" size={16} /> : updateStatus.state === 'downloaded' ? <Check size={16} /> : <Download size={16} />}</span><div><b>{updateStatus.state === 'downloaded' ? `Version ${updateStatus.availableVersion} ready` : updateStatus.state === 'not-available' ? `Rival Shift ${updateStatus.currentVersion} is current` : updateStatus.state === 'unconfigured' ? 'Release feed required' : updateStatus.state === 'disabled' ? 'Updates are off' : updateStatus.state === 'error' ? 'Update check failed' : updateStatus.state === 'downloading' ? `Downloading ${Math.round(updateStatus.progress ?? 0)}%` : updateStatus.state === 'checking' ? 'Checking for updates' : 'Update service ready'}</b><span>{updateStatus.message}</span>{updateStatus.state === 'downloading' && <i className="update-progress"><i style={{ width: `${updateStatus.progress ?? 0}%` }} /></i>}</div><div className="update-status-actions">{updateStatus.state === 'downloaded' ? <button className="primary-button compact" onClick={() => void onInstallUpdate()}><Power size={13} /> Restart & install</button> : <button className="secondary-button compact" disabled={!preferences.autoUpdates || !updateStatus.configured || updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available'} onClick={() => void onCheckUpdates()}><RefreshCw size={13} /> Check now</button>}</div></div>
-      <details className="update-changelog" open><summary><span><History size={13} /> What’s new in 0.9.52</span><ChevronDown size={14} /></summary>
-        <div><span><Check size={11} /> RivalsVision is now the default data connection</span>
-          <span><Check size={11} /> Live game shows parties, match history and draft advice</span>
-          <span><Check size={11} /> Overall peak includes historical season ranks</span></div>
+      <details className="update-changelog" open><summary><span><History size={13} /> What’s new in 0.9.53</span><ChevronDown size={14} /></summary>
+        <div><span><Check size={11} /> Adjust text and interface size with the new Zoom slider in Settings</span>
+          <span><Check size={11} /> Rival Shift remembers your zoom level across restarts</span></div>
       </details>
       {!updateStatus.configured && <div className="privacy-note"><ShieldCheck size={16} /><span>The updater is safely inactive until a release feed is embedded during packaging.</span></div>}
     </div>
@@ -1561,5 +1563,5 @@ function UpdateReadyModal({ version, installing, onLater, onInstall }: { version
 }
 
 function AboutModal({ onClose }: { onClose: () => void }) {
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-card about-modal"><div className="modal-icon"><Sparkles /></div><button className="modal-close" onClick={onClose}><X size={18} /></button><span className="eyebrow">RIVAL SHIFT v0.9.52</span><h2>Focused Marvel Rivals switching.</h2><p className="modal-lead">Steam switching follows the open-source TcNo Account Switcher approach. No passwords are stored. Linked identities and cached stats persist in app data.</p><div className="about-points"><div><ShieldCheck /><span><b>Safe local state</b>Backs up loginusers.vdf before every switch.</span></div><div><Gamepad2 /><span><b>Steam-native logic</b>Updates remembered account state and registry values.</span></div><div><Heart /><span><b>Live-tested data</b>Loads a verified source without bypassing site security.</span></div></div><div className="modal-actions"><span /><button className="primary-button" onClick={onClose}>Got it</button></div></div></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-card about-modal"><div className="modal-icon"><Sparkles /></div><button className="modal-close" onClick={onClose}><X size={18} /></button><span className="eyebrow">RIVAL SHIFT v0.9.53</span><h2>Focused Marvel Rivals switching.</h2><p className="modal-lead">Steam switching follows the open-source TcNo Account Switcher approach. No passwords are stored. Linked identities and cached stats persist in app data.</p><div className="about-points"><div><ShieldCheck /><span><b>Safe local state</b>Backs up loginusers.vdf before every switch.</span></div><div><Gamepad2 /><span><b>Steam-native logic</b>Updates remembered account state and registry values.</span></div><div><Heart /><span><b>Live-tested data</b>Loads a verified source without bypassing site security.</span></div></div><div className="modal-actions"><span /><button className="primary-button" onClick={onClose}>Got it</button></div></div></div>;
 }

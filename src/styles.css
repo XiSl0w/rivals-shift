@@ -1872,3 +1872,9 @@ dialog.vision-notice { position: fixed; inset: 0; margin: auto; width: min(420px
 dialog.vision-notice::backdrop { background: rgba(2,3,7,.76); backdrop-filter: blur(6px); }
 dialog.vision-notice .modal-lead { font-size: 13px; color: #bcbcc9; }
 dialog.vision-notice .primary-button { margin-left: auto; }
+
+.zoom-settings .integration-heading > div { min-width: 0; }
+.zoom-settings .integration-heading span { font-size: 11px; color: #abaebf; }
+.zoom-settings output { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.zoom-settings input[type="range"] { display: block; width: 100%; height: 24px; margin: 10px 0 0; accent-color: var(--accent-2); cursor: pointer; }
+.zoom-settings input:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 3px; border-radius: 5px; }

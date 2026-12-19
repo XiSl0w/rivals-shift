@@ -49,10 +49,12 @@ let launcherSkip = false;
 let preferences: AppPreferences = { theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' };
 const demoUpdateReady = new URLSearchParams(window.location.search).has('updateReady');
 let updateStatus: AppUpdateStatus = demoUpdateReady
-  ? { enabled: true, configured: true, state: 'downloaded', currentVersion: '0.9.52', availableVersion: '0.9.53', progress: 100, message: 'Rival Shift 0.9.53 is ready to install.' }
-  : { enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.52', message: 'Add a release feed to activate automatic updates.' };
+  ? { enabled: true, configured: true, state: 'downloaded', currentVersion: '0.9.53', availableVersion: '0.9.54', progress: 100, message: 'Rival Shift 0.9.54 is ready to install.' }
+  : { enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.53', message: 'Add a release feed to activate automatic updates.' };
 
 export const demoApi: RivalShiftApi = {
+  getZoomFactor: () => Number(document.documentElement.style.zoom) || 1,
+  setZoomFactor: (factor) => { document.documentElement.style.zoom = String(factor); },
   async minimizeWindow() {},
   async toggleMaximizeWindow() { return false; },
   async closeWindow() {},
