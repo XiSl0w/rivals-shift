@@ -1,0 +1,53 @@
+name: Publish Flatpak repository
+on:
+  release:
+    types: [published, released]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: flatpak-pages
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$tag" -p rivalshift-pages.tar.gz
+          mkdir site
+          tar -xzf rivalshift-pages.tar.gz --no-same-owner -C site
+          cd site
+          grep -Fq "Version ${tag#v} " index.html
+          key=51D69DA06524DF1EDAC91B18374A68AD1C5AAED2
+          test "$(gpg --show-keys --with-colons rivalshift.gpg | awk -F: '/^fpr:/ {print $10; exit}')" = "$key"
+          for file in rivalshift.flatpakref rivalshift.flatpakrepo; do
+            grep -Fxq "GPGKey=$(base64 -w0 rivalshift.gpg)" "$file"
+            grep -Fxq 'Url=https://xisl0w.github.io/rivals-shift/repo/' "$file"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y flatpak
+          flatpak remote-add --user --gpg-import=rivalshift.gpg rivalshift "file://$PWD/repo"
+          flatpak install --user --no-deps --no-related -y rivalshift com.rivalshift.app
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        with:
+          path: site
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
