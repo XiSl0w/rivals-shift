@@ -72,6 +72,22 @@ try {
     $resolvedNotes = (Resolve-Path -LiteralPath $NotesFile -ErrorAction Stop).Path
   }
 
+  $includeFlatpak = !$Prerelease -and $version -match '^\d+\.\d+\.\d+$'
+  if ($includeFlatpak) {
+    if ($repository -ne 'XiSl0w/rivals-shift') { throw 'Check the Flatpak signing and hosting configuration before publishing to a different repository.' }
+    $flatpakDir = Join-Path $releaseDir "flatpak\$version"
+    if (!$DryRun) {
+      & (Join-Path $PSScriptRoot 'build-flatpak-repo.ps1')
+    } else {
+      Write-Host 'Dry run skips Docker and signing. A stable release will build the signed Flatpak repository.'
+    }
+    foreach ($name in @('rivalshift-pages.tar.gz', 'rivalshift.flatpakref', 'rivalshift.flatpakrepo')) {
+      $file = Join-Path $flatpakDir $name
+      if (Test-Path -LiteralPath $file -PathType Leaf) { $assetPaths += $file }
+      elseif (!$DryRun) { throw "Missing Flatpak asset: $file" }
+    }
+  }
+
   $checksumPath = Join-Path $releaseDir "Rival-Shift-$version-SHA256SUMS.txt"
   $checksumLines = $assetPaths | ForEach-Object {
     "$(Get-Sha256Hex -Path $_)  $([IO.Path]::GetFileName($_))"
@@ -95,12 +111,23 @@ try {
   $ErrorActionPreference = $previousErrorPreference
   if ($releaseLookupExitCode -eq 0) { $existingRelease = $true }
 
+  if ($existingRelease -and $includeFlatpak -and !$Draft) {
+    $currentTag = & gh release view --repo $repository --json tagName --jq .tagName
+    if ($LASTEXITCODE -or $currentTag -ne $tag) { throw 'Refusing to replace the stable update channel with a different existing version.' }
+  }
   if ($existingRelease) {
     Write-Host "Updating existing release $tag..." -ForegroundColor Cyan
     Invoke-Checked gh (@('release', 'upload', $tag) + $assetPaths + @('--repo', $repository, '--clobber'))
-    Invoke-Checked gh @('release', 'edit', $tag, '--repo', $repository, '--latest')
+    if (!$Draft -and !$Prerelease) {
+      Invoke-Checked gh @('release', 'edit', $tag, '--repo', $repository, '--latest')
+      if ($includeFlatpak) {
+        # Replacing assets does not trigger the release-published event.
+        Invoke-Checked gh @('workflow', 'run', 'flatpak.yml', '--ref', 'main', '--repo', $repository)
+      }
+    }
   } else {
-    $arguments = @('release', 'create', $tag) + $assetPaths + @('--repo', $repository, '--target', $Target, '--title', "Rival Shift $version", '--latest')
+    $arguments = @('release', 'create', $tag) + $assetPaths + @('--repo', $repository, '--target', $Target, '--title', "Rival Shift $version")
+    if (!$Draft -and !$Prerelease) { $arguments += '--latest' }
     if ($NotesFile) { $arguments += @('--notes-file', $resolvedNotes) } else { $arguments += '--generate-notes' }
     if ($Draft) { $arguments += '--draft' }
     if ($Prerelease) { $arguments += '--prerelease' }

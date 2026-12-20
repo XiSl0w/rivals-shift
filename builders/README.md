@@ -40,3 +40,15 @@ Because releases contain compiled artifacts and new tags target public `main`, a
 ```
 
 Runs the complete installer build and then publishes it. It accepts the same release options plus `-SkipTests`.
+
+## Flatpak releases
+
+Stable releases from `build-and-release.cmd` and `release-latest.cmd` build the current working tree using Docker Desktop in Linux container mode. The build uses an allowlist in `flatpak.Dockerfile.dockerignore`. Verify the Windows installer is from the same source before using the upload-only command.
+
+The publisher signs the app commit and remote metadata offline using the Windows account's DPAPI-protected `%LOCALAPPDATA%\RivalShiftPublisher\flatpak.dpapi`. Back up the original signing key securely before migrating this account or machine. A copy of the DPAPI file alone does not work under another account. Never commit the private key or include it in a release. The public fingerprint is `51D69DA06524DF1EDAC91B18374A68AD1C5AAED2`.
+
+Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File builders/build-flatpak-repo.ps1` for a local signed build without uploading. Files land in `release/flatpak/<version>/`. The release script fails before upload if signing fails. Dry runs skip signing.
+
+The public main branch contains the [Pages workflow](https://github.com/XiSl0w/rivals-shift/actions/workflows/flatpak.yml). It validates the current stable release archive and installs the signed app before deploying. Drafts wait for publication. Prereleases skip the stable feed. Existing stable asset replacements explicitly dispatch the workflow. Use `gh workflow run flatpak.yml --ref main` to redeploy the latest stable assets after a failed deployment. Confirm the run succeeds before announcing a release.
+
+The public feed is https://xisl0w.github.io/rivals-shift/repo/ and the install file is https://xisl0w.github.io/rivals-shift/rivalshift.flatpakref.

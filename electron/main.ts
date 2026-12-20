@@ -39,6 +39,7 @@ let pendingAppPrompt: AppPrompt | null = null;
 let appPromptSequence = 0;
 let registeredQuickShortcut = '';
 let updateStatus: AppUpdateStatus = { enabled: true, configured: false, state: 'unconfigured', currentVersion: app.getVersion(), message: 'The update source has not been configured yet.' };
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal');
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 const startedInTray = process.argv.includes('--startup-tray');
 
@@ -151,7 +152,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const existingLauncherSkip = await getLauncherSkipStatus();
   const existingPreferences = await store.preferences();
   const updateConfigPath = path.join(process.resourcesPath, 'app-update.yml');
-  const updatesConfigured = app.isPackaged && existsSync(updateConfigPath);
+  const updatesConfigured = process.platform === 'win32' && app.isPackaged && existsSync(updateConfigPath);
   let updaterEnabled = existingPreferences.autoUpdates;
   let updateCancellation: { cancel(): void } | null = null;
   let notifiedUpdateVersion = '';
@@ -248,7 +249,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   discord = new DiscordPresence((status) => mainWindow?.webContents.send('discord:status-changed', status));
   const performSwitch = async (steamId64: string, launchGame = true) => {
     const preferences = await store.preferences();
-    const launcherSkip = launchGame && preferences.skipLauncher;
+    const launcherSkip = process.platform === 'win32' && launchGame && preferences.skipLauncher;
     if (launchGame) managedLaunchPendingUntil = Date.now() + 120_000;
     const prepareLaunch = launchGame && launcherSkip ? async () => { await setLauncherSkip(true); } : undefined;
     return switchSteamAccount(steamId64, launchGame, undefined, launcherSkip, prepareLaunch);
@@ -256,7 +257,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const launchCurrentGame = async () => {
     if (await isMarvelRivalsRunning()) return;
     const preferences = await store.preferences();
-    const launcherSkip = preferences.skipLauncher;
+    const launcherSkip = process.platform === 'win32' && preferences.skipLauncher;
     managedLaunchPendingUntil = Date.now() + 120_000;
     if (launcherSkip) await setLauncherSkip(true);
     await launchMarvelRivals(launcherSkip);
@@ -267,7 +268,11 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     const accountItems = steam.accounts.map((account) => ({
       label: `${account.currentSession ? '● ' : ''}${profiles[account.steamId64]?.inGameName || account.personaName || account.accountName}`,
       enabled: !account.currentSession,
-      click: () => { void performSwitch(account.steamId64, true); },
+      click: () => {
+        void performSwitch(account.steamId64, true).then(rebuildTray).catch(error => {
+          dialog.showErrorBox('Steam account switch failed', error instanceof Error ? error.message : String(error));
+        });
+      },
     }));
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Open Rival Shift', click: showMainWindow },
@@ -587,7 +592,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   void configureMonitoring();
   void configureUpdates(existingPreferences, true);
   void isMarvelRivalsRunning().then((running) => { lastGameRunning = running; }).catch((error) => console.error('Could not read Marvel Rivals state:', error));
-  gameLaunchTimer = setInterval(() => { void pollGameLaunch(); }, 2_500);
+  if (process.platform === 'win32') gameLaunchTimer = setInterval(() => { void pollGameLaunch(); }, 2_500);
   void store.preferences().then((preferences) => applyStartupMode(preferences.startupMode));
   discord.start(existingPreferences.discordRichPresence);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

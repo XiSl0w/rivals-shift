@@ -84,6 +84,7 @@ export async function getLauncherSkipStatus(steamRootOverride?: string): Promise
 }
 
 export async function setLauncherSkip(enabled: boolean, steamRootOverride?: string): Promise<LauncherSkipStatus> {
+  if (process.platform !== 'win32') throw new Error('Launcher skip is supported on Windows only.');
   const file = await locateLaunchRecord(steamRootOverride);
   if (!file) throw new Error('Marvel Rivals launch_record was not found. Verify the Steam installation.');
   try { await applyLauncherSkipToFile(file, enabled); }

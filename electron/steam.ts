@@ -1,3 +1,4 @@
+import { changeLinuxLogin, launchLinuxGame, linuxGameRunning, linuxSteamRoot } from './steam-linux';
 import { access, copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -53,6 +54,7 @@ async function marvelRivalsIsRunning(): Promise<boolean> {
 }
 
 export async function isMarvelRivalsRunning(): Promise<boolean> {
+  if (process.platform === 'linux') return linuxGameRunning(MARVEL_RIVALS_PROCESS_NAMES);
   if (process.platform !== 'win32') return false;
   try { return await marvelRivalsIsRunning(); }
   catch { return false; }
@@ -104,7 +106,14 @@ export function buildSteamLaunchArgs(launchGame: boolean, skipLauncher = false):
   return ['-silent', '-applaunch', MARVEL_RIVALS_APP_ID];
 }
 
+async function requireLinuxSteam(override?: string) {
+  const root = await linuxSteamRoot(override);
+  if (!root) throw new Error('Open Steam and sign in at least once, then refresh Rival Shift.');
+  return root;
+}
+
 export async function launchMarvelRivals(skipLauncher = false, override?: string): Promise<void> {
+  if (process.platform === 'linux') return launchLinuxGame(await requireLinuxSteam(override), buildSteamLaunchArgs(true));
   if (process.platform !== 'win32') throw new Error('Launching Marvel Rivals is currently supported on Windows only.');
   const steamRoot = await discoverSteamRoot(override);
   if (!steamRoot) throw new Error('Steam installation not found.');
@@ -131,6 +140,7 @@ async function registrySteamPath(): Promise<string | null> {
 }
 
 export async function discoverSteamRoot(override?: string): Promise<string | null> {
+  if (process.platform === 'linux') return linuxSteamRoot(override);
   const candidates = [
     override,
     await registrySteamPath(),
@@ -223,12 +233,15 @@ export function disableSteamAccountChooser(config: string): string {
 }
 
 export async function listSteamAccounts(override?: string): Promise<SteamSnapshot> {
-  if (process.platform !== 'win32') {
-    return { steamRoot: null, accounts: [], platform: process.platform, error: 'Account switching is currently supported on Windows.' };
+  if (process.platform !== 'win32' && process.platform !== 'linux') {
+    return { steamRoot: null, accounts: [], platform: process.platform, error: 'Account switching is currently supported on Windows and Linux.' };
   }
-  const steamRoot = await discoverSteamRoot(override);
-  if (!steamRoot) return { steamRoot: null, accounts: [], platform: process.platform, error: 'Steam was not found. Install Steam or choose its folder in Settings.' };
+  let steamRoot: string | null = null;
   try {
+    steamRoot = await discoverSteamRoot(override);
+    if (!steamRoot) return { steamRoot: null, accounts: [], platform: process.platform, error: process.platform === 'linux'
+      ? 'Open Steam and sign in at least once, then refresh Rival Shift.'
+      : 'Steam was not found. Install Steam or choose its folder in Settings.' };
     const source = await readFile(path.join(steamRoot, 'config', 'loginusers.vdf'), 'utf8');
     const accounts = parseAccounts(parseVdf(source));
     await Promise.all(accounts.map(async (account) => { account.avatarUrl = await steamAvatar(account.steamId64); }));
@@ -296,6 +309,19 @@ async function startSteamAndWait(steamRoot: string): Promise<void> {
 }
 
 export async function openSteamLogin(override?: string): Promise<void> {
+  if (process.platform === 'linux') {
+    await changeLinuxLogin(await requireLinuxSteam(override), MARVEL_RIVALS_PROCESS_NAMES, [], source => {
+      const document = parseVdf(source);
+      for (const value of Object.values(usersNode(document))) {
+        if (typeof value === 'string') continue;
+        setValue(value, 'MostRecent', '0');
+        setValue(value, 'AutoLogin', '0');
+      }
+      return { accountName: '', contents: stringifyVdf(document) };
+    }, config => config.replace(/(^[ \t]*"AlwaysShowUserChooser"[ \t]+")[^"\r\n]*/im,
+      (_match, prefix: string) => prefix + '1'));
+    return;
+  }
   if (process.platform !== 'win32') throw new Error('Adding a Steam account is currently supported on Windows only.');
   const steamRoot = await discoverSteamRoot(override);
   if (!steamRoot) throw new Error('Steam installation not found.');
@@ -374,6 +400,18 @@ async function disableSteamAccountChooserForQuickLaunch(steamRoot: string): Prom
 }
 
 export async function switchSteamAccount(steamId64: string, launchGame: boolean, override?: string, skipLauncher = false, beforeLaunch?: () => Promise<void>): Promise<{ ok: true; accountName: string }> {
+  if (process.platform === 'linux') {
+    if (!/^\d{15,20}$/.test(steamId64)) throw new Error('Invalid Steam ID.');
+    const accountName = await changeLinuxLogin(await requireLinuxSteam(override), MARVEL_RIVALS_PROCESS_NAMES,
+      buildSteamLaunchArgs(launchGame), source => {
+        const document = parseVdf(source);
+        const selected = parseAccounts(document).find(row => row.steamId64 === steamId64);
+        if (selected && !selected.remembered) throw new Error('Sign in to this account in Steam and enable Remember me first.');
+        const name = selectLoginUser(document, steamId64);
+        return { accountName: name, contents: stringifyVdf(document) };
+      }, disableSteamAccountChooser);
+    return { ok: true, accountName };
+  }
   if (process.platform !== 'win32') throw new Error('Steam switching is currently supported on Windows only.');
   if (!/^\d{15,20}$/.test(steamId64)) throw new Error('Invalid Steam ID.');
   const steamRoot = await discoverSteamRoot(override);

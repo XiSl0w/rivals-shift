@@ -1,6 +1,6 @@
 # Rival Shift
 
-Rival Shift is a Windows-first Electron account switcher focused on **Marvel Rivals**. It discovers remembered Steam accounts and links each one to a Rivals Data player profile.
+Rival Shift is an Electron account switcher for **Marvel Rivals** on Windows and x86-64 Linux, including Steam Deck Desktop Mode. It discovers remembered Steam accounts and links each one to a Rivals Data player profile.
 
 ## What it does
 
@@ -21,17 +21,51 @@ Rival Shift is a Windows-first Electron account switcher focused on **Marvel Riv
 - Includes a cross-account hero intelligence dashboard.
 - Supports favorite accounts, persistent custom groups, group filters, and a global privacy mode that obscures names, UIDs, and avatars.
 - Shows a built-in changelog alongside automatic update status.
-- Force-closes Marvel Rivals before switching Steam's remembered account, relaunching Steam, and optionally starting Marvel Rivals (Steam app `2767030`).
-- Can skip the game launcher for launches started through Rival Shift.
+- On Windows, force-closes Marvel Rivals before switching Steam's remembered account, relaunching Steam, and optionally starting Marvel Rivals (Steam app `2767030`).
+- On Windows, can skip the game launcher for launches started through Rival Shift.
 - Can notify when Marvel Rivals is launched directly while launch-only features are enabled, and can start with Windows either as a visible window or in the system tray.
-- Supports optional background auto-update checks through an electron-builder HTTPS release feed.
+- On Windows, supports optional background auto-update checks through an electron-builder HTTPS release feed.
 - Stores profile links in Electron's permanent user-data folder. It never asks for or stores Steam passwords.
 - Offers optional Discord Rich Presence, tracks live-game status while the Live Game tab is active, and reconnects in the background when Discord is opened later.
 - Opens Steam's login form from the app so another remembered account can be added quickly.
 - Shows Steam profile avatars with a local initials fallback when an avatar cannot be loaded.
 - Includes an expandable navigation sidebar.
 
-## Installation and sharing
+## Linux and Steam Deck (preview)
+
+1. On Steam Deck, switch to Desktop Mode. Open Steam, sign in to each account with **Remember me**, and close Marvel Rivals.
+2. Download the x86-64 AppImage. In Dolphin, open **Properties → Permissions**, allow execution and open the file directly outside Steam. On Debian or Ubuntu you can instead install the amd64 package with `sudo apt install ./Rival-Shift-0.9.53-linux-amd64.deb`.
+3. Launch Rival Shift as your normal user. Select a saved account and choose whether to start Marvel Rivals. Rival Shift asks Steam to exit, backs up `config/loginusers.vdf` as `loginusers.vdf_last`, updates the selection, and restarts Steam. Complete any sign-in prompts in Steam.
+
+Native and Flatpak Steam are supported. If both are installed, open the desired client first. The app needs the corresponding `steam` or `flatpak` command and `ps`. Game launch uses Steam's existing compatibility settings. Account switching restarts Steam, so use Desktop Mode outside the Steam library. Gaming Mode is unsupported.
+
+For AppImage and Debian builds, install updates manually by replacing the AppImage or installing the newer Debian package. Launcher skipping, automatic game closure and sign-in startup settings are Windows-only. Tray icons and global shortcuts depend on desktop support.
+
+### Flatpak on Linux and Steam Deck
+
+In Desktop Mode, open the [signed install file](https://xisl0w.github.io/rivals-shift/rivalshift.flatpakref) in Discover or run
+
+```sh
+flatpak install --user https://xisl0w.github.io/rivals-shift/rivalshift.flatpakref
+flatpak run com.rivalshift.app
+flatpak update --user com.rivalshift.app
+```
+
+Discover can also install updates from this feed. To switch from the standalone preview, export a backup, uninstall the old bundle without deleting data, then install from the feed. Flatpak settings are separate from AppImage and Debian installs.
+
+The package requests read/write access to native and Flatpak Steam data and permission to run commands outside the sandbox through `org.freedesktop.Flatpak`. Rival Shift uses host commands to check running processes and start or stop Steam. This permission allows arbitrary host commands, so only install a bundle you trust.
+
+To build from source on x86-64 Linux, install Flatpak, configure Flathub and run these commands from the repository.
+
+```sh
+flatpak install --user flathub org.electronjs.Electron2.BaseApp//25.08
+pnpm install --frozen-lockfile
+pnpm dist:flatpak
+```
+
+The bundle is written to `release/linux/`.
+
+## Windows installation and sharing
 
 Run `release/Rival Shift Setup 0.9.53.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
 
@@ -39,7 +73,7 @@ For public distribution, share the setup executable together with the project li
 
 ## Development
 
-Requirements: Windows, Node.js 22+, and pnpm.
+Use Node.js 24 and the pnpm version in package.json. On x86-64 Linux, run `pnpm install --frozen-lockfile` and `pnpm dist:linux` to build AppImage and Debian packages under `release/`. Run `pnpm build` before `pnpm test` on either platform.
 
 ```powershell
 pnpm install

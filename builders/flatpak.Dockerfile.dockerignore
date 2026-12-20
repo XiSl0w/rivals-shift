@@ -1,0 +1,16 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!vendor/**
+!build/icon.png
+!builders/steam-host.sh
+!builders/sign-flatpak.sh
+!builders/build-flatpak.sh
+!tsconfig*.json
+!vite.config.mts
+!index.html
+!extension/**
+!public/**
+!electron/**
+!src/**
