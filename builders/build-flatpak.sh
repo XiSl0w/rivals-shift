@@ -32,12 +32,40 @@ Comment=Manage Steam accounts for Marvel Rivals
 Exec=rival-shift
 Icon=$id
 Categories=Utility;
+Keywords=RivalShift;Rivals;Marvel Rivals;Steam;Accounts;
 StartupWMClass=rival-shift
 Terminal=false
 EOF
+desktop-file-validate "$files/share/applications/$id.desktop"
+mkdir -p "$files/share/metainfo"
+cat > "$files/share/metainfo/$id.metainfo.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>$id</id>
+  <name>Rival Shift</name>
+  <summary>Manage Steam accounts for Marvel Rivals</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <launchable type="desktop-id">$id.desktop</launchable>
+  <description>
+    <p>View Marvel Rivals player profiles, review match history and switch between saved Steam accounts in Desktop Mode.</p>
+    <p>Rival Shift uses host commands to check running processes and restart Steam when switching accounts.</p>
+  </description>
+  <url type="homepage">https://github.com/XiSl0w/rivals-shift</url>
+  <releases><release version="$version" date="$(date -u +%F)"/></releases>
+  <content_rating type="oars-1.1"/>
+</component>
+EOF
+appstreamcli compose --no-net --prefix=/ --origin="$id" --components="$id" \
+  --result-root="$files" --data-dir="$files/share/app-info/xmls" \
+  --icons-dir="$files/share/app-info/icons/flatpak" "$files"
+test -s "$files/share/app-info/xmls/$id.xml.gz"
 cat > "$files/bin/rival-shift" <<'EOF'
 #!/bin/sh
 export PATH="/app/lib/rival-shift-host:$PATH"
+if [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
+  set -- --disable-features=Vulkan "$@"
+fi
 exec /app/bin/zypak-wrapper /app/rival-shift/rival-shift "$@"
 EOF
 chmod 755 "$files/bin/rival-shift"

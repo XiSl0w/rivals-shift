@@ -55,7 +55,9 @@ Discover can also install updates from this feed. To switch from the standalone 
 
 The package requests read/write access to native and Flatpak Steam data and permission to run commands outside the sandbox through `org.freedesktop.Flatpak`. Rival Shift uses host commands to check running processes and start or stop Steam. This permission allows arbitrary host commands, so only install a bundle you trust.
 
-To build from source on x86-64 Linux, install Flatpak, configure Flathub and run these commands from the repository.
+If your desktop launcher cannot find Rival Shift after updating, sign out and back in to refresh the desktop's Flatpak application paths. Run `flatpak run com.rivalshift.app` to start directly. If the software catalog is stale, run `flatpak update --user --appstream` and search again.
+
+To build from source on x86-64 Linux, install Flatpak, AppStream with the compose addon, and desktop-file-utils. Configure Flathub and run these commands from the repository.
 
 ```sh
 flatpak install --user flathub org.electronjs.Electron2.BaseApp//25.08
