@@ -1,17 +1,37 @@
+importScripts('pairing.js');
 const BRIDGE = 'http://127.0.0.1:38573/v1';
 const RUNTIME_VERSION = chrome.runtime.getManifest().version;
 const activeJobs = new Map();
 const cancelledJobs = new Set();
 
+const encoder = new TextEncoder();
+const signingKey = crypto.subtle.importKey('raw', encoder.encode(BRIDGE_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+
 async function bridge(path, init) {
   const separator = path.includes('?') ? '&' : '?';
-  const response = await fetch(`${BRIDGE}${path}${separator}version=${encodeURIComponent(RUNTIME_VERSION)}`, {
-    cache: 'no-store',
+  const url = new URL(`${BRIDGE}${path}${separator}version=${encodeURIComponent(RUNTIME_VERSION)}`);
+  const nonce = Date.now() + ':' + crypto.randomUUID();
+  const input = ['request', nonce, init?.method || 'GET', url.pathname + url.search, init?.body || ''].join('\n');
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', await signingKey, encoder.encode(input)));
+  const response = await fetch(url, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Rival-Nonce': nonce,
+      'X-Rival-Signature': Array.from(signature, byte => byte.toString(16).padStart(2, '0')).join(''),
+    },
   });
-  if (!response.ok) throw new Error(`Rival Shift bridge returned ${response.status}`);
-  return response.json();
+  if (!response.ok) throw new Error('Rival Shift bridge returned ' + response.status);
+  const proof = response.headers.get('X-Rival-Signature');
+  if (!proof || !/^[0-9a-f]{64}$/.test(proof)) throw new Error('Unpaired desktop service.');
+  const text = await response.text();
+  const signed = encoder.encode(['response', nonce, response.status, text].join('\n'));
+  const bytes = Uint8Array.from(proof.match(/../g), pair => parseInt(pair, 16));
+  if (!await crypto.subtle.verify('HMAC', await signingKey, bytes, signed)) throw new Error('Invalid desktop response.');
+  return JSON.parse(text);
 }
 
 async function sendToProfile(tabId, job) {
@@ -46,6 +66,8 @@ async function loadPeakRank(job, uid) {
 }
 
 async function runJob(job) {
+  if (!job || typeof job.uid !== 'string' || !job.uid || job.uid === '.' || job.uid === '..' ||
+      job.url !== 'https://rivalsdata.com/player/' + encodeURIComponent(job.uid)) return;
   if (activeJobs.has(job.id)) return;
   activeJobs.set(job.id, new Set());
   let tab;

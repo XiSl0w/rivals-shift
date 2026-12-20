@@ -130,9 +130,13 @@ The Manifest V3 extension supports these Chromium-based browsers:
 | Brave | `brave://extensions` |
 | Vivaldi | `vivaldi://extensions` |
 
-Open the extensions page for your browser, enable Developer mode, choose **Load unpacked**, and select the folder shown in Rival Shift's Settings tab. The extension has access only to Rivals Data player pages.
+Open the extensions page for your browser, enable Developer mode, choose **Load unpacked**, and select the folder shown in Rival Shift's Settings tab. For the first upgrade to paired mode, remove the old extension and load the new `paired-extension` folder from **Settings → Browser extension → Show folder**. This is only needed for Browser extension mode. Keep the entire folder private. The app and service worker use an installation-specific key to authenticate requests and responses on loopback. Other software running under the same OS account may still be able to read this key. To revoke it, quit Rival Shift, delete the generated folder, restart, and reload the new extension.
 
 The Steam-library refresh button loads every linked profile using the selected connection. In extension mode, a profile's **Refresh stats** action opens its Rivals Data page, uses its update control, and imports the resulting data. Rank and hero images are copied into the saved snapshot so they continue to render after the browser tab closes.
+
+## Local profile encryption
+
+Export a password-protected backup before enabling **Settings → Privacy mode → Encrypt local profiles**. This optional setting protects the main profile file with your OS account's key store. It does not encrypt Steam's own files, the paired extension, caches or existing exports. Linux needs a supported unlocked keyring. If the keyring is unavailable the app refuses to overwrite encrypted data. Turn encryption off before downgrading or use a portable backup to migrate to another account.
 
 ## Discord Rich Presence
 

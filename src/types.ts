@@ -318,6 +318,8 @@ export type RivalShiftApi = {
   launchCurrentGame(): Promise<void>;
   switchAccount(steamId64: string, launchGame?: boolean): Promise<{ ok: true; accountName: string }>;
   getProfiles(): Promise<Record<string, RivalProfile>>;
+  getProfileProtection?(): Promise<boolean>;
+  setProfileProtection?(enable: boolean): Promise<boolean>;
   getStoragePath(): Promise<string>;
   saveProfile(profile: RivalProfile): Promise<RivalProfile>;
   removeProfile(steamId64: string): Promise<void>;

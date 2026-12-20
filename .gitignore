@@ -7,3 +7,5 @@ node_modules/
 public/stretched-resolution/
 *.log
 .DS_Store
+paired-extension/
+extension/pairing.js

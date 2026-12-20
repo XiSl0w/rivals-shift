@@ -1312,6 +1312,12 @@ function BrowserSupport({ compact = false }: { compact?: boolean }) {
 }
 
 function SettingsPage({ linux, extension, launcherSkip, updateStatus, preferences, onBack, onOpenDiscord, onRefreshExtension, onOpenExtensionFolder, onSetLauncherSkip, onSetPreference, onCheckUpdates, onInstallUpdate, onBackup }: { linux: boolean; extension: RivalsDataExtensionStatus; launcherSkip: LauncherSkipStatus; updateStatus: AppUpdateStatus; preferences: AppPreferences; onBack: () => void; onOpenDiscord: () => Promise<void>; onRefreshExtension: () => Promise<void>; onOpenExtensionFolder: () => Promise<void>; onSetLauncherSkip: (enabled: boolean) => Promise<void>; onSetPreference: <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => Promise<void>; onCheckUpdates: () => Promise<void>; onInstallUpdate: () => Promise<void>; onBackup: () => void }) {
+  const [protectedFile, setProtectedFile] = useState<boolean>();
+  const [changingProtection, setChangingProtection] = useState(false);
+  const [protectionError, setProtectionError] = useState('');
+  useEffect(() => {
+    api.getProfileProtection?.().then(setProtectedFile).catch(() => setProtectionError('Could not check local encryption.'));
+  }, []);
   const [changingLauncher, setChangingLauncher] = useState(false);
   return <main className="settings-page"><header className="settings-header"><div><span className="eyebrow">SETTINGS</span><h2>Make Rival Shift yours</h2><p>Choose a look, manage player data, game startup, quick access, and backups.</p></div><button className="secondary-button" onClick={onBack}><ChevronRight className="back-chevron" size={15} /> Accounts</button></header><div className="settings-scroll" tabIndex={0}>
 
@@ -1332,6 +1338,18 @@ function SettingsPage({ linux, extension, launcherSkip, updateStatus, preference
       <div className="integration-heading"><LockKeyhole size={16} /><div><b>Privacy mode</b><span>Protect account identities while streaming or sharing your screen</span></div><i className={preferences.privacyMode ? 'ok' : ''} /></div>
       <label className="toggle-row integration-toggle"><div><b>Hide player names and UIDs</b><span>{preferences.privacyMode ? 'Protected — identity text and player avatars are obscured throughout the app.' : 'Names and account identifiers are currently visible.'}</span></div><input type="checkbox" checked={preferences.privacyMode} onChange={(event) => void onSetPreference('privacyMode', event.target.checked)} /><i /></label>
       <div className="privacy-note"><ShieldCheck size={16} /><span>The title-bar Privacy button lets you toggle this instantly before a stream or screenshot.</span></div>
+      {protectedFile !== undefined && <label className="toggle-row integration-toggle">
+        <div><b>Encrypt local profiles</b><span>Use your operating system keyring to protect linked accounts, notes and saved stats on this device.</span></div>
+        <input type="checkbox" checked={protectedFile} disabled={changingProtection} onChange={async event => {
+          if (!api.setProfileProtection) return;
+          setChangingProtection(true);
+          setProtectionError('');
+          try { setProtectedFile(await api.setProfileProtection(event.target.checked)); }
+          catch { setProtectionError('Could not change encryption. Check your OS keyring and file permissions.'); }
+          finally { setChangingProtection(false); }
+        }} /><i />
+      </label>}
+      {protectionError && <div className="privacy-note" role="alert">{protectionError}</div>}
     </div>
 
     <div className="integration-block connection-settings-block">

@@ -1,3 +1,4 @@
+import { BridgeAuth } from './bridge-security';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { buildPlayerProfileUrl } from './data-sources';
@@ -51,23 +52,17 @@ function validRank(value?: string): string | undefined {
   return rank && MARVEL_RANK_PATTERN.test(rank) ? rank : undefined;
 }
 
-function sendJson(response: ServerResponse, status: number, body: unknown) {
-  response.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Cache-Control': 'no-store',
-  });
-  response.end(JSON.stringify(body));
-}
+const maxBody = 12_000_000;
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  if (!chunks.length) return {};
-  if (chunks.reduce((total, chunk) => total + chunk.length, 0) > 12_000_000) throw new Error('Payload is too large.');
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > maxBody) throw new Error('Payload is too large.');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 export function mergeRivalsDataSnapshot(profile: RivalProfile, snapshot: RivalsDataPageSnapshot): RivalProfile {
@@ -123,6 +118,8 @@ export function mergeRivalsDataSnapshot(profile: RivalProfile, snapshot: RivalsD
 
 export class RivalsDataBridge {
   private server?: Server;
+  private unavailable = '';
+  private readonly auth: BridgeAuth;
   private lastSeenAt = 0;
   private lastExtensionVersion = '';
   private lastJobError = '';
@@ -132,11 +129,23 @@ export class RivalsDataBridge {
   constructor(
     private readonly extensionPath: string,
     private readonly listenPort = RIVALS_BRIDGE_PORT,
-  ) {}
+    key?: string,
+  ) { this.auth = new BridgeAuth(key); }
+
+  markUnavailable(message: string) {
+    this.unavailable = message;
+  }
 
   async start(): Promise<void> {
     if (this.server) return;
-    this.server = createServer((request, response) => { void this.route(request, response); });
+    this.server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (request, response) => {
+      void this.route(request, response).catch(() => {
+        if (!response.headersSent) response.writeHead(400);
+        response.end();
+      });
+    });
+    this.server.maxConnections = 16;
+    this.server.setTimeout(15_000);
     await new Promise<void>((resolve, reject) => {
       this.server!.once('error', reject);
       this.server!.listen(this.listenPort, '127.0.0.1', () => {
@@ -160,11 +169,11 @@ export class RivalsDataBridge {
       extensionPath: this.extensionPath,
       pendingJobs: this.jobs.size,
       version: this.lastExtensionVersion || null,
-      message: recentlySeen && !connected
+      message: this.unavailable ? this.unavailable : recentlySeen && !connected
         ? `Your browser is running extension v${this.lastExtensionVersion || 'an older release'}. Reload it to activate v${RIVALS_DATA_EXTENSION_VERSION}.`
         : connected
         ? (this.lastJobError ? `Extension connected. Last refresh failed: ${this.lastJobError}` : 'Rivals Data browser extension connected and ready.')
-        : 'Load the Rival Shift Rivals Data extension in a supported browser, then keep Rival Shift open.',
+        : 'Use Show folder and load this computer’s paired extension with Load unpacked. Remove the old extension first. Keep this folder private.',
     };
   }
 
@@ -240,39 +249,73 @@ export class RivalsDataBridge {
   }
 
   private async route(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    if (request.method === 'OPTIONS') return sendJson(response, 204, {});
-    const url = new URL(request.url ?? '/', `http://127.0.0.1:${this.port()}`);
+    let sign: ((status: number, text: string) => string) | undefined;
+    const reply = (status: number, value: unknown) => {
+      const text = JSON.stringify(value);
+      if (sign) response.setHeader('X-Rival-Signature', sign(status, text));
+      response.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      response.end(text);
+    };
+    const host = '127.0.0.1:' + this.port();
+    const origin = request.headers.origin;
+    if (request.headers.host !== host || !request.url?.startsWith('/v1/') ||
+        (origin !== undefined && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin))) {
+      return reply(403, { error: 'Forbidden' });
+    }
+    const url = new URL(request.url, 'http://' + host);
+    if (url.pathname === '/v1/health' && request.method === 'GET') {
+      return reply(200, { ok: true, connected: this.status().connected });
+    }
+    const signature = request.headers['x-rival-signature'];
+    if (!['GET', 'POST'].includes(request.method ?? '') || typeof signature !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(signature) || !request.headers['x-rival-nonce']) {
+      return reply(401, { error: 'Pair the browser extension.' });
+    }
+    if (Number(request.headers['content-length']) > maxBody) return reply(413, { error: 'Payload is too large.' });
+    const raw = request.method === 'POST' ? await readBody(request) : '';
+    sign = this.auth.verify(request, raw);
+    if (!sign) return reply(401, { error: 'Invalid bridge request.' });
     const extensionVersion = url.searchParams.get('version') ?? '';
-    if (url.pathname === '/v1/health' && request.method === 'GET') return sendJson(response, 200, { ok: true, ...this.status() });
+    if (extensionVersion !== RIVALS_DATA_EXTENSION_VERSION) {
+      this.lastSeenAt = Date.now();
+      this.lastExtensionVersion = extensionVersion.slice(0, 32);
+      return reply(409, { error: this.status().message });
+    }
     if (url.pathname === '/v1/status' && request.method === 'GET') {
       this.lastSeenAt = Date.now();
       this.lastExtensionVersion = extensionVersion;
-      return sendJson(response, 200, { ok: true, ...this.status() });
+      return reply(200, { ok: true, ...this.status() });
     }
     if (url.pathname === '/v1/jobs/cancelled' && request.method === 'GET') {
       this.lastSeenAt = Date.now();
       this.lastExtensionVersion = extensionVersion;
-      if (extensionVersion !== RIVALS_DATA_EXTENSION_VERSION) return sendJson(response, 409, { error: this.status().message });
       const cutoff = Date.now() - 60_000;
       for (const [id, at] of this.cancellations) if (at < cutoff) this.cancellations.delete(id);
-      return sendJson(response, 200, [...this.cancellations.keys()]);
+      return reply(200, [...this.cancellations.keys()]);
     }
     if (url.pathname === '/v1/jobs' && request.method === 'GET') {
       this.lastSeenAt = Date.now();
       this.lastExtensionVersion = extensionVersion;
-      if (extensionVersion !== RIVALS_DATA_EXTENSION_VERSION) return sendJson(response, 409, { error: this.status().message });
       const available = [...this.jobs.values()].filter((job) => !job.claimedAt || Date.now() - job.claimedAt > 30_000);
       for (const job of available) job.claimedAt = Date.now();
-      return sendJson(response, 200, available.map(({ id, uid, url: profileUrl, kind, forceRefresh }) => ({ id, uid, url: profileUrl, kind, forceRefresh })));
+      return reply(200, available.map(({ id, uid, url: profileUrl, kind, forceRefresh }) => ({ id, uid, url: profileUrl, kind, forceRefresh })));
     }
     const complete = url.pathname.match(/^\/v1\/jobs\/([^/]+)\/(complete|fail)$/);
     if (complete && request.method === 'POST') {
       this.lastSeenAt = Date.now();
       this.lastExtensionVersion = extensionVersion;
       const job = this.jobs.get(complete[1]);
-      if (!job) return sendJson(response, 404, { error: 'Refresh job was not found or already expired.' });
+      if (!job) return reply(404, { error: 'Refresh job was not found or already expired.' });
       try {
-        const body = await readJson(request);
+        const body = JSON.parse(raw);
+        if (!job.claimedAt || !body || typeof body !== 'object' || Array.isArray(body) ||
+            (body.uid != null && String(body.uid) !== job.uid)) {
+          return reply(400, { error: 'Invalid job result.' });
+        }
         clearTimeout(job.timer);
         this.jobs.delete(job.id);
         if (complete[2] === 'fail') {
@@ -282,11 +325,11 @@ export class RivalsDataBridge {
           this.lastJobError = '';
           job.resolve(body as RivalsDataPageSnapshot);
         }
-        return sendJson(response, 200, { ok: true });
+        return reply(200, { ok: true });
       } catch (error) {
-        return sendJson(response, 400, { error: error instanceof Error ? error.message : 'Invalid payload.' });
+        return reply(400, { error: error instanceof Error ? error.message : 'Invalid payload.' });
       }
     }
-    return sendJson(response, 404, { error: 'Not found.' });
+    return reply(404, { error: 'Not found.' });
   }
 }

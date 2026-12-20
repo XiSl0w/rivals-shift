@@ -28,11 +28,18 @@ export async function decryptProfileBackup(input: string, passphrase: string): P
   try {
     const backup = JSON.parse(input) as EncryptedBackup;
     if (backup.format !== FORMAT) throw new Error('Unsupported backup format.');
+    if (Buffer.from(backup.salt, 'base64').length !== 16 || Buffer.from(backup.iv, 'base64').length !== 12 ||
+        Buffer.from(backup.tag, 'base64').length !== 16) throw new Error('Invalid backup header.');
     const key = await scrypt(passphrase, Buffer.from(backup.salt, 'base64'), 32) as Buffer;
     const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(backup.iv, 'base64'));
     decipher.setAuthTag(Buffer.from(backup.tag, 'base64'));
     const payload = JSON.parse(Buffer.concat([decipher.update(Buffer.from(backup.data, 'base64')), decipher.final()]).toString('utf8')) as { profiles?: Record<string, RivalProfile> };
     if (!payload.profiles || typeof payload.profiles !== 'object') throw new Error('Backup does not contain profiles.');
+    if (Array.isArray(payload.profiles) || Object.entries(payload.profiles).some(([id, profile]) =>
+      !profile || profile.steamId64 !== id || typeof profile.uid !== 'string' ||
+      typeof profile.inGameName !== 'string' || ['__proto__', 'constructor', 'prototype'].includes(id))) {
+      throw new Error('Backup does not contain valid account profiles.');
+    }
     return payload.profiles;
   } catch (error) {
     if (error instanceof Error && /^(?:Unsupported backup format|Backup does not contain)/.test(error.message)) throw error;

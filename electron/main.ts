@@ -1,4 +1,7 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, protocol, session, shell, Tray } from 'electron';
+import { profileCipher, confirmProtection } from './profile-protection';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain as electronIpc, Menu, nativeImage, Notification, protocol, session, shell, Tray } from 'electron';
+import { pathToFileURL } from 'node:url';
+import { requireTrustedFrame, validateAction } from './ipc-security';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -7,6 +10,7 @@ import { isMarvelRivalsRunning, launchMarvelRivals, listSteamAccounts, openSteam
 import { ProfileStore } from './store';
 import { DiscordPresence } from './discord';
 import { getLauncherSkipStatus, setLauncherSkip } from './launcher-skip';
+import { prepareExtension } from './bridge-security';
 import { RivalsDataBridge, mergeRivalsDataSnapshot } from './rivals-bridge';
 import { buildPlayerProfileUrl, type PlayerProfileSource } from './data-sources';
 import { RivalsDataApi } from './rivals-data-api';
@@ -19,6 +23,20 @@ import type { AppPreferences, AppPrompt, AppUpdateStatus, DiscordLivePresence, M
 const DISCORD_INVITE_URL = 'https://discord.gg/dae6UVsgJM';
 
 let mainWindow: BrowserWindow | null = null;
+const rendererUrl = app.isPackaged
+  ? pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href
+  : 'http://127.0.0.1:5173/';
+
+// Every privileged handler goes through the same main-frame boundary.
+const ipcMain = {
+  handle(channel: string, action: Parameters<typeof electronIpc.handle>[1]) {
+    electronIpc.handle(channel, (event, ...args) => {
+      requireTrustedFrame(event, mainWindow?.webContents, rendererUrl);
+      validateAction(channel, args[0]);
+      return action(event, ...args);
+    });
+  },
+};
 let store: ProfileStore;
 let discord: DiscordPresence;
 let rivalsDataBridge: RivalsDataBridge;
@@ -116,6 +134,12 @@ function createWindow(show = true) {
       nodeIntegration: false,
     },
   });
+  const contents = mainWindow.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event, url) => { if (url !== rendererUrl) event.preventDefault(); });
+  contents.on('will-attach-webview', event => event.preventDefault());
+  contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  contents.session.setPermissionCheckHandler(() => false);
   mainWindow.setMenuBarVisibility(false);
   const publishMaximized = () => mainWindow?.webContents.send('window:maximized-changed', Boolean(mainWindow?.isMaximized()));
   mainWindow.on('maximize', publishMaximized);
@@ -141,8 +165,14 @@ if (hasSingleInstanceLock) app.on('second-instance', () => { void handleSecondIn
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const rivalsAssetCache = new RivalsAssetCache(path.join(app.getPath('userData'), 'rivals-assets'));
   protocol.handle('rivals-asset', (request) => rivalsAssetCache.handle(request.url));
-  store = new ProfileStore(app.getPath('userData'));
-  await store.migrateRivalsVision();
+  store = new ProfileStore(app.getPath('userData'), profileCipher());
+  try { await store.migrateRivalsVision(); }
+  catch {
+    dialog.showErrorBox('Could not open Rival Shift profiles',
+      'Your profile file was preserved. Check your keyring and file access, then reopen Rival Shift.\n' + store.path());
+    app.quit();
+    return;
+  }
   ipcMain.handle('rivalsvision:take-notice', async (event) => {
     const window = mainWindow;
     if (!window || window.webContents !== event.sender) return false;
@@ -238,12 +268,27 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   if (existingLauncherSkip.enabled && !existingPreferences.skipLauncher) {
     await store.savePreferences({ ...existingPreferences, skipLauncher: true });
   }
-  const extensionPath = app.isPackaged
+  const extensionSource = app.isPackaged
     ? path.join(process.resourcesPath, 'app.asar.unpacked', 'extension')
     : path.join(app.getAppPath(), 'extension');
-  rivalsDataBridge = new RivalsDataBridge(extensionPath);
-  void rivalsDataBridge.start().catch((error) => console.error('Could not start Rivals Data extension bridge:', error));
-  rivalsDataApi = new RivalsDataApi();
+  const extensionPath = path.join(app.getPath('userData'), 'paired-extension');
+  const key = await prepareExtension(extensionSource, extensionPath).catch(error => {
+    console.error('Could not prepare paired extension:', error);
+    return undefined;
+  });
+  rivalsDataBridge = new RivalsDataBridge(extensionPath, undefined, key);
+  if (!key) {
+    rivalsDataBridge.markUnavailable('Could not prepare the paired extension. Check folder permissions or remove the paired-extension folder and restart.');
+  } else {
+    void rivalsDataBridge.start().catch(error => {
+      console.error('Could not start Rivals Data extension bridge:', error);
+      rivalsDataBridge.markUnavailable('Could not open the local extension port. Close other copies of Rival Shift and restart.');
+    });
+  }
+  const dataSession = session.fromPartition('persist:rival-shift-rivals-data-api');
+  dataSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  dataSession.setPermissionCheckHandler(() => false);
+  rivalsDataApi = new RivalsDataApi(dataSession);
   const rivalsVisionSession = session.fromPartition('rival-shift-rivalsvision');
   const rivalsVisionApi = new RivalsVisionApi((input, init) => rivalsVisionSession.fetch(input, init));
   discord = new DiscordPresence((status) => mainWindow?.webContents.send('discord:status-changed', status));
@@ -359,6 +404,11 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     return result;
   });
   ipcMain.handle('profiles:list', () => store.profiles());
+  ipcMain.handle('profiles:protected', () => store.isProtected());
+  ipcMain.handle('profiles:protect', async (_event, enable: boolean) => {
+    const approved = await confirmProtection(mainWindow!, enable);
+    return approved ? store.setProtected(enable) : store.isProtected();
+  });
   ipcMain.handle('profiles:storage-path', () => store.path());
   ipcMain.handle('profiles:save', (_event, profile: RivalProfile) => store.save(profile));
   ipcMain.handle('profiles:remove', (_event, steamId64: string) => store.remove(steamId64));
@@ -510,7 +560,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   });
   ipcMain.handle('preferences:set', async (_event, args: { key: keyof AppPreferences; value: unknown }) => {
     const previous = await store.preferences();
-    if (!(args.key in previous)) throw new Error('Unknown preference.');
+    if (!Object.prototype.hasOwnProperty.call(previous, args.key) || typeof args.value !== typeof previous[args.key]) throw new Error('Unknown preference.');
     if ((args.key === 'discordRichPresence' || args.key === 'quickSwitchShortcut' || args.key === 'matchNotifications' || args.key === 'backgroundMonitoring' || args.key === 'skipLauncher' || args.key === 'directLaunchReminder' || args.key === 'autoUpdates') && typeof args.value !== 'boolean') throw new Error('This preference must be on or off.');
     if (args.key === 'quickAccessShortcut' && (typeof args.value !== 'string' || !args.value.trim())) throw new Error('Enter a valid keyboard shortcut.');
     if (args.key === 'closeAction' && !['ask', 'tray', 'quit'].includes(String(args.value))) throw new Error('Choose a valid close behavior.');

@@ -4,7 +4,7 @@
   "name": "Rival Shift - Player Data Bridge",
   "version": "0.9.53",
   "description": "Loads linked Rivals Data profiles and sends public Marvel Rivals stats to the local Rival Shift app.",
-  "permissions": ["alarms", "tabs"],
+  "permissions": ["alarms"],
   "host_permissions": [
     "https://rivalsdata.com/*",
     "http://127.0.0.1:38573/*"

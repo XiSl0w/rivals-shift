@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppPreferences, RankHistoryPoint, RivalProfile, TrackedPlayer } from './types';
 
@@ -27,11 +28,17 @@ type StoreShape = {
   rivalsVisionRollout?: 'pending' | 'complete';
 };
 
+export type ProfileCipher = {
+  encrypt(text: string): Buffer;
+  decrypt(bytes: Buffer): string;
+};
+
 export class ProfileStore {
+  private protectedFile = false;
   private readonly file: string;
   private readonly preferencesBackup: string;
   private mutationQueue: Promise<void> = Promise.resolve();
-  constructor(userData: string) {
+  constructor(userData: string, private readonly cipher?: ProfileCipher) {
     this.file = path.join(userData, 'rival-shift.json');
     this.preferencesBackup = path.join(userData, 'rival-shift.preferences.bak.json');
   }
@@ -42,27 +49,67 @@ export class ProfileStore {
     return result;
   }
 
-  private async read(): Promise<StoreShape> {
-    try {
-      const data = JSON.parse(await readFile(this.file, 'utf8')) as StoreShape;
-      for (const profile of Object.values(data.profiles ?? {})) {
-        if (/performing security verification|just a moment/i.test(profile.inGameName)) {
-          profile.inGameName = '';
-          profile.status = 'linked';
-          profile.error = undefined;
-          profile.stats = undefined;
-        }
-      }
-      return { ...data, profiles: data.profiles ?? {} };
-    }
-    catch { return { profiles: {} }; }
+  isProtected() { return this.protectedFile; }
+
+  async setProtected(enable: boolean) {
+    return this.mutate(async () => {
+      if (this.protectedFile === enable) return enable;
+      const data = await this.read();
+      await this.write(data, enable);
+      this.protectedFile = enable;
+      return enable;
+    });
   }
 
-  private async write(data: StoreShape): Promise<void> {
+  private async loadFile(): Promise<{ data: StoreShape; encrypted: boolean } | undefined> {
+    const raw = await readFile(this.file, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (raw === undefined) return undefined;
+    const encrypted = raw.startsWith('RIVALSHIFT-OS-1\n');
+    if (encrypted && !this.cipher) throw new Error('Profile encryption is unavailable.');
+    const text = encrypted ? this.cipher!.decrypt(Buffer.from(raw.slice(raw.indexOf('\n') + 1), 'base64')) : raw;
+    const data = JSON.parse(text) as StoreShape;
+    if (!data?.profiles || typeof data.profiles !== 'object' || Array.isArray(data.profiles)) {
+      throw new Error('Invalid profile file. The original has been preserved.');
+    }
+    return { data, encrypted };
+  }
+
+  private async read(): Promise<StoreShape> {
+    const loaded = await this.loadFile();
+    if (!loaded && !this.protectedFile) return { profiles: {} };
+    if (!loaded || loaded.encrypted !== this.protectedFile) throw new Error('Reopen Rival Shift to unlock profiles.');
+    const { data } = loaded;
+    for (const profile of Object.values(data.profiles ?? {})) {
+      if (/performing security verification|just a moment/i.test(profile.inGameName)) {
+        profile.inGameName = '';
+        profile.status = 'linked';
+        profile.error = undefined;
+        profile.stats = undefined;
+      }
+    }
+    return { ...data, profiles: data.profiles ?? {} };
+  }
+
+  private async write(data: StoreShape, protect = this.protectedFile): Promise<void> {
+    let text = JSON.stringify(data, null, 2);
+    if (protect) {
+      if (!this.cipher) throw new Error('Profile encryption is unavailable.');
+      const sealed = this.cipher.encrypt(text);
+      if (!this.protectedFile && this.cipher.decrypt(sealed) !== text) throw new Error('Could not verify encryption.');
+      text = 'RIVALSHIFT-OS-1\n' + sealed.toString('base64');
+    }
     await mkdir(path.dirname(this.file), { recursive: true });
-    const temporary = `${this.file}.tmp`;
-    await writeFile(temporary, JSON.stringify(data, null, 2), 'utf8');
-    await rename(temporary, this.file);
+    const temporary = this.file + '.' + randomUUID() + '.tmp';
+    try {
+      await writeFile(temporary, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await rename(temporary, this.file);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 
   async profiles(): Promise<Record<string, RivalProfile>> { return (await this.read()).profiles; }
@@ -153,13 +200,10 @@ export class ProfileStore {
   async migrateRivalsVision(): Promise<void> {
     return this.mutate(async () => {
       // Older releases had no version marker. Only an existing store gets the upgrade notice.
-      let data: StoreShape;
-      try {
-        data = JSON.parse(await readFile(this.file, 'utf8'));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        return this.write({ profiles: {}, rivalsVisionRollout: 'complete' });
-      }
+      const loaded = await this.loadFile();
+      if (!loaded) return this.write({ profiles: {}, rivalsVisionRollout: 'complete' });
+      const { data } = loaded;
+      this.protectedFile = loaded.encrypted;
       if (data.rivalsVisionRollout) return;
       data.settings = {
         ...data.settings,
@@ -188,7 +232,7 @@ export class ProfileStore {
       const data = await this.read();
       const previous = { ...DEFAULT_PREFERENCES, ...data.settings?.preferences };
       await mkdir(path.dirname(this.preferencesBackup), { recursive: true });
-      await writeFile(this.preferencesBackup, JSON.stringify({ savedAt: new Date().toISOString(), preferences: previous }, null, 2), 'utf8');
+      await writeFile(this.preferencesBackup, JSON.stringify({ savedAt: new Date().toISOString(), preferences: previous }, null, 2), { encoding: 'utf8', mode: 0o600 });
       data.settings = { ...data.settings, preferences };
       await this.write(data);
       return preferences;

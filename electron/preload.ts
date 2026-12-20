@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('rivalShift', {
   launchCurrentGame: (): Promise<void> => ipcRenderer.invoke('game:launch-current'),
   switchAccount: (steamId64: string, launchGame = true) => ipcRenderer.invoke('steam:switch', { steamId64, launchGame }),
   getProfiles: (): Promise<Record<string, RivalProfile>> => ipcRenderer.invoke('profiles:list'),
+  getProfileProtection: (): Promise<boolean> => ipcRenderer.invoke('profiles:protected'),
+  setProfileProtection: (enable: boolean): Promise<boolean> => ipcRenderer.invoke('profiles:protect', enable),
   getStoragePath: (): Promise<string> => ipcRenderer.invoke('profiles:storage-path'),
   saveProfile: (profile: RivalProfile): Promise<RivalProfile> => ipcRenderer.invoke('profiles:save', profile),
   removeProfile: (steamId64: string): Promise<void> => ipcRenderer.invoke('profiles:remove', steamId64),

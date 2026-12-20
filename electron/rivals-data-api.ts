@@ -762,8 +762,7 @@ class RivalsDataBrowserTransport {
     });
     browser.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     browser.webContents.on('will-navigate', (event, url) => {
-      const hostname = new URL(url).hostname;
-      if (hostname !== 'rivalsdata.com' && hostname !== 'www.rivalsdata.com') event.preventDefault();
+      if (!['https://rivalsdata.com', 'https://www.rivalsdata.com'].includes(new URL(url).origin)) event.preventDefault();
     });
     browser.on('closed', () => {
       if (this.window === browser) this.window = null;
