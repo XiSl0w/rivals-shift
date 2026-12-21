@@ -49,8 +49,8 @@ let launcherSkip = false;
 let preferences: AppPreferences = { theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' };
 const demoUpdateReady = new URLSearchParams(window.location.search).has('updateReady');
 let updateStatus: AppUpdateStatus = demoUpdateReady
-  ? { enabled: true, configured: true, state: 'downloaded', currentVersion: '0.9.53', availableVersion: '0.9.54', progress: 100, message: 'Rival Shift 0.9.54 is ready to install.' }
-  : { enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.53', message: 'Add a release feed to activate automatic updates.' };
+  ? { enabled: true, configured: true, state: 'downloaded', currentVersion: '0.9.54', availableVersion: '0.9.55', progress: 100, message: 'Rival Shift 0.9.55 is ready to install.' }
+  : { enabled: true, configured: false, state: 'unconfigured', currentVersion: '0.9.54', message: 'Add a release feed to activate automatic updates.' };
 
 export const demoApi: RivalShiftApi = {
   getZoomFactor: () => Number(document.documentElement.style.zoom) || 1,
@@ -64,6 +64,13 @@ export const demoApi: RivalShiftApi = {
   async openSteamLogin() {},
   async isGameRunning() { return false; },
   async launchCurrentGame() {},
+  async getLibraryLayout() { return JSON.parse(localStorage.getItem('demo-library') || '{"folders":[],"order":[]}'); },
+  async setLibraryLayout(layout, rename) {
+    localStorage.setItem('demo-library', JSON.stringify(layout));
+    if (rename) for (const profile of Object.values(profiles)) {
+      if (profile.group?.trim() === rename.from) profile.group = rename.to || undefined;
+    }
+  },
   async getProfiles() { return { ...profiles }; },
   async getStoragePath() { return '%APPDATA%\\Rival Shift\\rival-shift.json'; },
   async saveProfile(profile) { profiles[profile.steamId64] = profile; return profile; },

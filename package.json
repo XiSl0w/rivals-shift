@@ -1,6 +1,6 @@
 {
   "name": "rival-shift",
-  "version": "0.9.53",
+  "version": "0.9.54",
   "packageManager": "pnpm@11.25.0",
   "private": true,
   "author": "Rival Shift contributors",
@@ -15,7 +15,8 @@
     "build": "tsc -p tsconfig.electron.json && vite build",
     "test": "node --test tests/*.test.cjs",
     "test:live": "electron scripts/test-rivals-electron.cjs",
-    "dist:flatpak": "pnpm build && electron-builder --linux dir --x64 --publish never && bash builders/build-flatpak.sh release/linux-unpacked release/linux",
+    "pack:flatpak": "electron-builder --linux dir --x64 --publish never -c.electronFuses.runAsNode=false -c.electronFuses.enableNodeOptionsEnvironmentVariable=false -c.electronFuses.enableNodeCliInspectArguments=false -c.electronFuses.onlyLoadAppFromAsar=true",
+    "dist:flatpak": "pnpm build && pnpm pack:flatpak && bash builders/build-flatpak.sh release/linux-unpacked release/linux",
     "dist:linux": "pnpm build && electron-builder --linux --x64 --publish never",
     "dist": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File builders/build-installer.ps1",
     "release:latest": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File builders/release-latest.ps1",

@@ -1,0 +1,40 @@
+.titlebar .release-trigger {
+  position: relative; display: inline-flex; gap: 6px; align-items: center; justify-content: center;
+  height: 29px; padding: 0 9px; color: var(--accent-2); background: rgba(var(--accent-rgb),.09);
+  border: 1px solid rgba(var(--accent-rgb),.22); border-radius: 9px; cursor: pointer;
+}
+.release-trigger strong { font-size: 10px; }
+.release-trigger i { position: absolute; right: -2px; top: -2px; width: 7px; height: 7px; background: var(--accent-2); border-radius: 50%; box-shadow: 0 0 0 2px var(--app-bg); }
+.titlebar .release-trigger:hover { background: rgba(var(--accent-rgb),.2); }
+.integration-block.release-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.release-summary .integration-heading { margin: 0; }
+.release-summary button { flex-shrink: 0; }
+dialog.release-dialog {
+  -webkit-app-region: no-drag; width: min(540px,94vw); max-height: 88vh; margin: auto; padding: 0;
+  overflow: auto; white-space: normal; text-align: left; text-transform: none; letter-spacing: normal;
+  background: var(--pane-bg); color: #f7f7fb; border: 1px solid rgba(var(--accent-rgb),.28);
+  border-radius: 22px; box-shadow: 0 22px 90px #0009;
+}
+.release-dialog::backdrop { background: #030408b8; backdrop-filter: blur(5px); }
+.release-dialog article { padding: 24px 28px; background: radial-gradient(ellipse at 10% 0%,var(--theme-glow),transparent 48%); }
+.release-dialog header, .release-dialog summary, .release-dialog header span, .release-dialog section { display: flex; align-items: center; gap: 10px; }
+.release-dialog header span,.release-dialog h4 { font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-2); }
+.release-dialog header button,.release-dialog section > span { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 11px; background: rgba(var(--accent-rgb),.11); color: var(--accent-2); border: 1px solid rgba(var(--accent-rgb),.18); }
+.release-dialog header button { margin-left: auto; cursor: pointer; }
+.release-dialog h2 { font-size: 27px; letter-spacing: -.04em; margin: 8px 0 23px; }
+.release-dialog section { align-items: start; gap: 14px; margin: 17px 0; }
+.release-dialog h3 { font-size: 14px; margin: 0; }
+.release-dialog p { margin: 4px 0 0; line-height: 1.5; font-size: 13px; color: color-mix(in srgb,var(--muted),white 32%); }
+.release-dialog h4 { margin: 26px 0 12px; color: var(--muted); }
+.release-dialog details { border-top: 1px solid var(--line); }
+.release-dialog summary { list-style: none; padding: 13px 0; font-size: 13px; cursor: pointer; }
+.release-dialog summary b { color: var(--accent-2); font-size: 11px; }
+.release-dialog summary svg { margin-left: auto; }
+.release-dialog details[open] svg { transform: rotate(180deg); }
+.release-dialog details p { margin: 0 0 15px; }
+@media (max-width: 860px) { .release-trigger strong { display: none; } .release-summary { flex-wrap: wrap; } }
+.pane-header .release-highlight {
+  display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; padding: 0;
+  color: var(--accent-2); cursor: pointer; font: inherit; text-align: left;
+}
+.release-highlight:hover { text-decoration: underline; text-underline-offset: 3px; }

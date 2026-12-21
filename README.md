@@ -19,7 +19,10 @@ Rival Shift is an Electron account switcher for **Marvel Rivals** on Windows and
 - Orders accounts by competitive rank by default, with rank-tier filtering and alternate sorting by favorites, win rate, level, recent use, or name.
 - Provides a one-click Quick Launch action on every account card; it launches the current account or switches and launches another account immediately.
 - Includes a cross-account hero intelligence dashboard.
-- Supports favorite accounts, persistent custom groups, group filters, and a global privacy mode that obscures names, UIDs, and avatars.
+- Create colored folders with icons. Choose **Custom** under Sort to drag accounts and folders into position, or drop an account on a folder to file it. Existing groups appear as folders. Folder styles and order stay on this device.
+- Choose a preset and adjust its accent using the color picker or a hex code. Compact, Comfortable and Spacious change spacing independently of zoom.
+- Open the megaphone in the title bar or **Settings → Changelog** for new features and past release notes.
+- Supports favorites and a privacy mode that obscures names, UIDs and avatars.
 - Shows a built-in changelog alongside automatic update status.
 - On Windows, force-closes Marvel Rivals before switching Steam's remembered account, relaunching Steam, and optionally starting Marvel Rivals (Steam app `2767030`).
 - On Windows, can skip the game launcher for launches started through Rival Shift.
@@ -34,7 +37,7 @@ Rival Shift is an Electron account switcher for **Marvel Rivals** on Windows and
 ## Linux and Steam Deck (preview)
 
 1. On Steam Deck, switch to Desktop Mode. Open Steam, sign in to each account with **Remember me**, and close Marvel Rivals.
-2. Download the x86-64 AppImage. In Dolphin, open **Properties → Permissions**, allow execution and open the file directly outside Steam. On Debian or Ubuntu you can instead install the amd64 package with `sudo apt install ./Rival-Shift-0.9.53-linux-amd64.deb`.
+2. Download the x86-64 AppImage. In Dolphin, open **Properties → Permissions**, allow execution and open the file directly outside Steam. On Debian or Ubuntu you can instead install the amd64 package with `sudo apt install ./Rival-Shift-0.9.54-linux-amd64.deb`.
 3. Launch Rival Shift as your normal user. Select a saved account and choose whether to start Marvel Rivals. Rival Shift asks Steam to exit, backs up `config/loginusers.vdf` as `loginusers.vdf_last`, updates the selection, and restarts Steam. Complete any sign-in prompts in Steam.
 
 Native and Flatpak Steam are supported. If both are installed, open the desired client first. The app needs the corresponding `steam` or `flatpak` command and `ps`. Game launch uses Steam's existing compatibility settings. Account switching restarts Steam, so use Desktop Mode outside the Steam library. Gaming Mode is unsupported.
@@ -53,7 +56,7 @@ flatpak update --user com.rivalshift.app
 
 Discover can also install updates from this feed. To switch from the standalone preview, export a backup, uninstall the old bundle without deleting data, then install from the feed. Flatpak settings are separate from AppImage and Debian installs.
 
-The package requests read/write access to native and Flatpak Steam data and permission to run commands outside the sandbox through `org.freedesktop.Flatpak`. Rival Shift uses host commands to check running processes and start or stop Steam. This permission allows arbitrary host commands, so only install a bundle you trust.
+The package limits direct Steam file access to configuration directories and requests read/write access to those directories and permission to run commands outside the sandbox through `org.freedesktop.Flatpak`. Rival Shift uses host commands to check running processes and start or stop Steam. This permission allows arbitrary host commands, so only install a bundle you trust.
 
 If your desktop launcher cannot find Rival Shift after updating, sign out and back in to refresh the desktop's Flatpak application paths. Run `flatpak run com.rivalshift.app` to start directly. If the software catalog is stale, run `flatpak update --user --appstream` and search again.
 
@@ -69,7 +72,7 @@ The bundle is written to `release/linux/`.
 
 ## Windows installation and sharing
 
-Run `release/Rival Shift Setup 0.9.53.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
+Run `release/Rival Shift Setup 0.9.54.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
 
 For public distribution, share the setup executable together with the project license and third-party notices, publish a SHA-256 checksum, and use a trusted Windows code-signing certificate so SmartScreen can identify the publisher. Keep the source-code offer/repository available as required by GPL-3.0.
 
@@ -93,7 +96,7 @@ Public releases contain binaries and updater metadata only. The application sour
 
 The release script validates and uploads `latest.yml`, the raw `Rival-Shift-Payload` installer, its `.blockmap`, the custom first-install setup executable, and a generated SHA-256 manifest. It warns about uncommitted local source without uploading it; pass `-RequireClean` when a pristine worktree is mandatory. See `builders/README.md` for dry-run, release-note, draft, and prerelease options.
 
-Before publishing a later version, update the version in `package.json`, `extension/manifest.json`, `electron/rivals-bridge.ts`, and the visible version labels in `src/App.tsx`, then tag that exact version. For signed releases, add `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` as GitHub Actions repository secrets.
+Before publishing a later version, update the version in `package.json`, `extension/manifest.json`, `electron/rivals-bridge.ts`, and the newest entry in `src/releases.json`, then tag that exact version. For signed releases, add `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` as GitHub Actions repository secrets.
 
 Build and verify:
 

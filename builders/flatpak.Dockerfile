@@ -12,7 +12,7 @@ COPY electron ./electron
 COPY public ./public
 COPY extension ./extension
 COPY build/icon.png ./build/
-RUN pnpm build && pnpm exec electron-builder --linux dir --x64 --publish never
+RUN pnpm build && pnpm pack:flatpak
 RUN apt-get update -qq && apt-get install -y --no-install-recommends appstream-compose appstream desktop-file-utils
 COPY builders/steam-host.sh builders/build-flatpak.sh ./builders/
 RUN bash builders/build-flatpak.sh release/linux-unpacked /work/site --repository

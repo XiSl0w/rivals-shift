@@ -21,6 +21,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
 
 type StoreShape = {
   profiles: Record<string, RivalProfile>;
+  library?: import('./types').LibraryLayout;
   hiddenAccounts?: string[];
   favoritePlayers?: Record<string, TrackedPlayer>;
   settings?: { preferences?: Partial<AppPreferences> };
@@ -148,6 +149,31 @@ export class ProfileStore {
       await this.write(data);
     });
   }
+  async libraryLayout() {
+    return (await this.read()).library ?? { folders: [], order: [] };
+  }
+
+  async setLibraryLayout(layout: import('./types').LibraryLayout, rename?: import('./types').FolderRename) {
+    if (!Array.isArray(layout?.folders) || !Array.isArray(layout.order) ||
+        !layout.folders.every(folder => typeof folder?.name === 'string' && folder.name.trim() &&
+          folder.name.length <= 128 && /^#[0-9a-f]{6}$/i.test(folder.color) && /^[a-z]+$/.test(folder.icon)) ||
+        !layout.order.every(id => typeof id === 'string' && /^\d{15,20}$/.test(id)) ||
+        new Set(layout.order).size !== layout.order.length ||
+        new Set(layout.folders.map(folder => folder.name)).size !== layout.folders.length ||
+        (rename !== undefined && (typeof rename?.from !== 'string' || !rename.from ||
+          typeof rename.to !== 'string' || (rename.to && !layout.folders.some(folder => folder.name === rename.to))))) {
+      throw new Error('Invalid account library layout.');
+    }
+    await this.mutate(async () => {
+      const data = await this.read();
+      data.library = layout;
+      if (rename) for (const profile of Object.values(data.profiles)) {
+        if (profile.group?.trim() === rename.from) profile.group = rename.to || undefined;
+      }
+      await this.write(data);
+    });
+  }
+
   async hiddenAccounts(): Promise<string[]> { return [...new Set((await this.read()).hiddenAccounts ?? [])]; }
   async hideAccount(steamId64: string): Promise<string[]> {
     return this.mutate(async () => {

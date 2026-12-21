@@ -1,27 +1,16 @@
 #!/bin/sh
-# Match only the commands issued by electron/steam-linux.ts.
+# This allowlist limits Rival Shift's own calls. The Flatpak permission to use
+# org.freedesktop.Flatpak is still powerful and is not scoped to this script.
 set -eu
-command=$(basename "$0")
-case "$command" in
-  ps)
-    [ "$#" = 4 ] && [ "$1" = -u ] && [ "$2" = "$(id -u)" ] &&
-      [ "$3" = -o ] && [ "$4" = pid=,comm= ] || exit 64
-    exec flatpak-spawn --host ps "$@"
-    ;;
-  flatpak)
-    [ "$#" -ge 2 ] && [ "$1" = run ] && [ "$2" = com.valvesoftware.Steam ] || exit 64
-    shift 2
-    ;;
-  steam) ;;
+[ "$#" = 1 ] || exit 64
+case "$1" in
+  processes) set -- ps -u "$(/usr/bin/id -u)" -o pid=,comm= ;;
+  native-open) set -- steam ;;
+  native-shutdown) set -- steam -shutdown ;;
+  native-launch) set -- steam -silent -applaunch 2767030 ;;
+  flatpak-open) set -- flatpak run com.valvesoftware.Steam ;;
+  flatpak-shutdown) set -- flatpak run com.valvesoftware.Steam -shutdown ;;
+  flatpak-launch) set -- flatpak run com.valvesoftware.Steam -silent -applaunch 2767030 ;;
   *) exit 64 ;;
 esac
-case "$#" in
-  0) ;;
-  1) [ "$1" = -shutdown ] || exit 64 ;;
-  3) [ "$1" = -silent ] && [ "$2" = -applaunch ] && [ "$3" = 2767030 ] || exit 64 ;;
-  *) exit 64 ;;
-esac
-if [ "$command" = flatpak ]; then
-  exec flatpak-spawn --host flatpak run com.valvesoftware.Steam "$@"
-fi
-exec flatpak-spawn --host steam "$@"
+exec /usr/bin/flatpak-spawn --host --directory=/ "$@" </dev/null

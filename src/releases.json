@@ -1,0 +1,39 @@
+[
+  {
+    "version": "0.9.54",
+    "title": "Make the library yours",
+    "teaser": "Color-code your folders, drag accounts into order and choose your own accent.",
+    "changes": [
+      {
+        "icon": "FolderOpen",
+        "title": "Account folders",
+        "text": "Give each folder a color and icon so you can spot your main accounts, practice profiles and more."
+      },
+      {
+        "icon": "GripVertical",
+        "title": "Custom order",
+        "text": "Choose Custom under Sort, then drag folders or accounts into place. Your order is saved when you switch views."
+      },
+      {
+        "icon": "Palette",
+        "title": "Appearance",
+        "text": "Choose a custom accent in Settings. Switch between Compact, Comfortable and Spacious to adjust how much fits on screen."
+      },
+      {
+        "icon": "LockKeyhole",
+        "title": "Local privacy",
+        "text": "You can encrypt local profiles in Settings. Browser extension users should remove their old copy and load the paired folder under Browser extension."
+      }
+    ]
+  },
+  {
+    "version": "0.9.53",
+    "title": "Zoom and updates",
+    "teaser": "Adjust app zoom in Settings or press Ctrl and + or −. Ctrl and 0 resets the scale. Update checks now recover from timeouts."
+  },
+  {
+    "version": "0.9.52",
+    "title": "RivalsVision live games",
+    "teaser": "RivalsVision became the default connection. Live games show parties, recent matches and draft advice. Overall peak includes historical seasons."
+  }
+]

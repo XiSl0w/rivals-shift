@@ -1,0 +1,40 @@
+
+.folder-strip, .folder-chips, .folder-chip, .folder-strip button, .folder-colors, .folder-icons button {
+  display:flex; align-items:center; gap:7px;
+}
+.folder-strip {
+  margin-top:10px; min-width:0; font-size:11px; color:var(--muted); gap:10px;
+}
+.folder-strip button, .folder-icons button {
+  cursor:pointer; font:inherit; font-weight:750; color:inherit; padding:7px 10px;
+  white-space:nowrap; border-radius:9px; background:rgba(255,255,255,.025); border:1px solid var(--line);
+}
+.folder-strip .folder-new { color:var(--accent); border-style:dashed; }
+.folder-chips { overflow:auto; padding:3px; scrollbar-width:thin; }
+.folder-chip { gap:0; border-radius:10px; border:1px solid var(--line); }
+.folder-chip button { border:0; background:none; }
+.folder-chip button + button { padding:7px; }
+.folder-chip small {font-size:10px; opacity:.8;}
+.folder-chip button span,.folder-label { max-width:115px; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.card-group .folder-label {max-width:64px;}
+.folder-strip button:hover,.folder-icons button:hover {background:rgba(255,255,255,.07); color:var(--text);}
+.folder-chip:has([aria-pressed=true]),.folder-icons button[aria-pressed=true],.folder-editor .modal-icon {
+  background:color-mix(in srgb,var(--folder-color) 14%,transparent);
+  border-color:color-mix(in srgb,var(--folder-color) 54%,transparent);
+  color:color-mix(in srgb,var(--folder-color) 65%,white);
+}
+.folder-chips > button[aria-pressed=true] {color:var(--accent);}
+.folder-chip[draggable=true] button:first-child,.account-card[draggable=true] {cursor:grab;}
+.account-card[draggable=true] img { -webkit-user-drag:none; }
+.folder-drop { outline:2px solid var(--folder-color,var(--accent)) !important; outline-offset:-2px; }
+.folder-colors {justify-content:space-between; margin:18px 0;}
+.folder-colors button,.folder-colors input {display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:0;cursor:pointer;background:transparent;color:#191920;}
+.folder-icons {display:grid;grid-template-columns:repeat(6,1fr);gap:7px;}
+.folder-icons button {justify-content:center;color:var(--muted);padding:10px 0;}
+.folder-editor .modal-icon svg {width:24px;height:24px;}
+.folder-editor p {font-size:12px;}
+.folder-editor {max-height:90vh;overflow:auto;}
+.group-suggestions button {display:flex;align-items:center;gap:6px;}
+.group-suggestions {max-height:160px;overflow:auto;}
+
+.card-grip {flex:none;color:var(--muted);margin-left:-6px;margin-right:-6px;}

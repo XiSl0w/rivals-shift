@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { access, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,16 +9,34 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 const flatpakId = 'com.valvesoftware.Steam';
 
+const hostBridge = '/app/bin/rival-shift-steam';
+const inFlatpak = process.env.FLATPAK_ID === 'com.rivalshift.app';
+
+export function flatpakSteamCommand(root: string, args: string[]) {
+  const client = root.split('/').includes(flatpakId) ? 'flatpak' : 'native';
+  let action;
+  if (args.length === 0) action = 'open';
+  else if (args.length === 1 && args[0] === '-shutdown') action = 'shutdown';
+  else if (args.length === 3 && args[0] === '-silent' && args[1] === '-applaunch' && args[2] === '2767030') action = 'launch';
+  else throw new Error('Unsupported Steam operation.');
+  return { command: hostBridge, args: [client + '-' + action] };
+}
+
 export function linuxSteamCommand(root: string, args: string[]) {
+  if (inFlatpak) return flatpakSteamCommand(root, args);
   return root.split('/').includes(flatpakId)
     ? { command: 'flatpak', args: ['run', flatpakId, ...args] }
     : { command: 'steam', args };
 }
 
 async function processes() {
-  const { stdout } = await exec('ps', ['-u', String(process.getuid!()), '-o', 'pid=,comm=']);
+  const { stdout } = inFlatpak
+    ? await exec(hostBridge, ['processes'], { timeout: 5000 })
+    : await exec('ps', ['-u', String(process.getuid!()), '-o', 'pid=,comm=']);
+  if (!stdout.trim()) throw new Error('Could not verify Steam process state.');
   return stdout.trim().split('\n').map(row => {
     const [pid, name] = row.trim().split(/\s+/);
+    if (!/^\d+$/.test(pid) || !name) throw new Error('Invalid Steam process state.');
     return { pid, name };
   });
 }
@@ -35,7 +54,7 @@ export async function linuxGameRunning(names: readonly string[]) {
 export async function linuxSteamRoot(override?: string, home = homedir(), data = process.env.XDG_DATA_HOME) {
   const flatpak = path.join(home, '.var/app', flatpakId);
   const candidates = override ? [override] : [
-    path.join(home, '.steam/steam'), path.join(home, '.steam/root'),
+    path.join(home, '.steam/steam'), path.join(home, '.steam/root'), path.join(home, '.steam/debian-installation'),
     path.join(data || path.join(home, '.local/share'), 'Steam'),
     path.join(home, '.local/share/Steam'),
     path.join(flatpak, '.local/share/Steam'), path.join(flatpak, '.steam/steam'),
@@ -89,6 +108,16 @@ async function closeSteam(root: string) {
   throw new Error('Steam is still running. Close it in Desktop Mode and try again.');
 }
 
+async function readConfig(file: string) {
+  // Refuse redirected files, devices and FIFOs before reading or backing up.
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.uid !== process.getuid!()) throw new Error('Expected a user-owned Steam configuration file.');
+    return await handle.readFile('utf8');
+  } finally { await handle.close(); }
+}
+
 async function replace(file: string, contents: string) {
   const temp = file + '.rivalshift-' + process.pid;
   await writeFile(temp, contents, { mode: 0o600, flag: 'wx' });
@@ -107,13 +136,13 @@ export async function changeLinuxLogin(root: string, gameNames: readonly string[
   try {
     const login = path.join(root, 'config/loginusers.vdf');
     const config = path.join(root, 'config/config.vdf');
-    update(await readFile(login, 'utf8')); // Validate the selection before closing Steam.
+    update(await readConfig(login)); // Validate the selection before closing Steam.
     if (await linuxGameRunning(gameNames)) throw new Error('Close Marvel Rivals before switching Steam accounts.');
     await closeSteam(root);
     // Steam writes the final login state during shutdown. Always edit the fresh copy.
-    const original = await readFile(login, 'utf8');
+    const original = await readConfig(login);
     const { contents, accountName } = update(original);
-    const settings = await readFile(config, 'utf8').catch(error => {
+    const settings = await readConfig(config).catch(error => {
       if (error.code === 'ENOENT') return '';
       throw error;
     });

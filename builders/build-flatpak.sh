@@ -62,24 +62,23 @@ appstreamcli compose --no-net --prefix=/ --origin="$id" --components="$id" \
 test -s "$files/share/app-info/xmls/$id.xml.gz"
 cat > "$files/bin/rival-shift" <<'EOF'
 #!/bin/sh
-export PATH="/app/lib/rival-shift-host:$PATH"
 if [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
   set -- --disable-features=Vulkan "$@"
 fi
 exec /app/bin/zypak-wrapper /app/rival-shift/rival-shift "$@"
 EOF
 chmod 755 "$files/bin/rival-shift"
-# Steam and the process table live outside the Flatpak PID namespace.
-bridge="$files/lib/rival-shift-host"
-mkdir -p "$bridge"
-install -m755 builders/steam-host.sh "$bridge/steam"
-ln -s steam "$bridge/flatpak"
-ln -s steam "$bridge/ps"
+# Never shadow ps, steam or flatpak for Electron or its child processes.
+install -m755 builders/steam-host.sh "$files/bin/rival-shift-steam"
+# Atomic login updates require write access to the containing config directory.
+# Include standard Steam symlinks and their usual targets for Deck and Debian.
 flatpak build-finish "$app" --command=rival-shift \
   --share=network --share=ipc --socket=wayland --socket=fallback-x11 --device=dri \
   --talk-name=org.kde.StatusNotifierWatcher --talk-name=org.freedesktop.Flatpak \
-  --filesystem='~/.steam' --filesystem='~/.local/share/Steam' \
-  --filesystem='~/.var/app/com.valvesoftware.Steam' \
+  --filesystem='~/.steam/steam/config' --filesystem='~/.steam/root/config' \
+  --filesystem='~/.steam/debian-installation/config' --filesystem='~/.local/share/Steam/config' \
+  --filesystem='~/.var/app/com.valvesoftware.Steam/.local/share/Steam/config' \
+  --filesystem='~/.var/app/com.valvesoftware.Steam/.steam/steam/config' \
   --filesystem=xdg-run/discord-ipc-0
 # In Docker, only the trusted project icon validator needs to run without nested namespaces.
 if [[ ${3:-} == --repository ]]; then

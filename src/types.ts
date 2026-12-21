@@ -317,6 +317,8 @@ export type RivalShiftApi = {
   isGameRunning(): Promise<boolean>;
   launchCurrentGame(): Promise<void>;
   switchAccount(steamId64: string, launchGame?: boolean): Promise<{ ok: true; accountName: string }>;
+  getLibraryLayout(): Promise<LibraryLayout>;
+  setLibraryLayout(layout: LibraryLayout, rename?: FolderRename): Promise<void>;
   getProfiles(): Promise<Record<string, RivalProfile>>;
   getProfileProtection?(): Promise<boolean>;
   setProfileProtection?(enable: boolean): Promise<boolean>;
@@ -365,3 +367,7 @@ export type RivalShiftApi = {
   onGameLaunchReminder(listener: (message: string) => void): () => void;
   onAppPrompt(listener: (prompt: AppPrompt) => void): () => void;
 };
+
+export type AccountFolder = { name: string; color: string; icon: string };
+export type LibraryLayout = { folders: AccountFolder[]; order: string[] };
+export type FolderRename = { from: string; to: string };

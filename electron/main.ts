@@ -403,6 +403,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     await rebuildTray();
     return result;
   });
+  ipcMain.handle('library:get', () => store.libraryLayout());
+  ipcMain.handle('library:set', (_event, layout, rename) => store.setLibraryLayout(layout, rename));
   ipcMain.handle('profiles:list', () => store.profiles());
   ipcMain.handle('profiles:protected', () => store.isProtected());
   ipcMain.handle('profiles:protect', async (_event, enable: boolean) => {

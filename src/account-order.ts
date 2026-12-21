@@ -1,6 +1,6 @@
 import type { RivalProfile, SteamAccount } from './types';
 
-export type AccountSort = 'rank-desc' | 'rank-asc' | 'favorites' | 'recent' | 'win-rate' | 'level' | 'name';
+export type AccountSort = 'custom' | 'rank-desc' | 'rank-asc' | 'favorites' | 'recent' | 'win-rate' | 'level' | 'name';
 export type RankFilter = 'all' | 'ranked' | 'unranked' | string;
 
 const RANK_TIERS = [
@@ -40,7 +40,11 @@ function newestFirst(a: SteamAccount, b: SteamAccount) {
   return new Date(b.lastLogin ?? 0).getTime() - new Date(a.lastLogin ?? 0).getTime();
 }
 
-export function sortAccounts(accounts: SteamAccount[], profiles: Record<string, RivalProfile>, sort: AccountSort): SteamAccount[] {
+export function sortAccounts(accounts: SteamAccount[], profiles: Record<string, RivalProfile>, sort: AccountSort, order: string[] = []): SteamAccount[] {
+  if (sort === 'custom') {
+    const positions = new Map(order.map((id, i) => [id, i]));
+    return [...accounts].sort((a, b) => (positions.get(a.steamId64) ?? order.length) - (positions.get(b.steamId64) ?? order.length));
+  }
   const favoriteFirst = (a: SteamAccount, b: SteamAccount) => Number(Boolean(profiles[b.steamId64]?.favorite)) - Number(Boolean(profiles[a.steamId64]?.favorite));
   const nameOrder = (a: SteamAccount, b: SteamAccount) => {
     const aName = profiles[a.steamId64]?.inGameName || a.personaName || a.accountName;

@@ -303,3 +303,7 @@ export type LauncherSkipStatus = {
   message: string;
 };
 
+
+export type AccountFolder = { name: string; color: string; icon: string };
+export type LibraryLayout = { folders: AccountFolder[]; order: string[] };
+export type FolderRename = { from: string; to: string };
