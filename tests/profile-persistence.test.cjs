@@ -67,13 +67,15 @@ test('theme, window behavior, and quick-access keybind preferences persist', asy
     assert.equal(defaults.discordRichPresence, true);
     assert.equal(defaults.closeAction, 'ask');
     assert.equal(defaults.quickAccessShortcut, 'CommandOrControl+Shift+R');
+    assert.equal(defaults.gamingMode, true);
     assert.equal(defaults.skipLauncher, false);
     assert.equal(defaults.directLaunchReminder, true);
     assert.equal(defaults.autoUpdates, true);
     assert.equal(defaults.startupMode, 'off');
 
-    await store.savePreferences({ ...defaults, theme: 'tide', rivalsDataMode: 'api', discordRichPresence: false, closeAction: 'tray', quickSwitchShortcut: true, quickAccessShortcut: 'Ctrl+Alt+G', skipLauncher: true, startupMode: 'tray' });
+    await store.savePreferences({ ...defaults, gamingMode: false, theme: 'tide', rivalsDataMode: 'api', discordRichPresence: false, closeAction: 'tray', quickSwitchShortcut: true, quickAccessShortcut: 'Ctrl+Alt+G', skipLauncher: true, startupMode: 'tray' });
     const restored = await new ProfileStore(directory).preferences();
+    assert.equal(restored.gamingMode, false);
     assert.equal(restored.theme, 'tide');
     assert.equal(restored.rivalsDataMode, 'api');
     assert.equal(restored.closeAction, 'tray');

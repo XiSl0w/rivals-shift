@@ -37,6 +37,12 @@ contextBridge.exposeInMainWorld('rivalShift', {
   },
   listAccounts: (): Promise<SteamSnapshot> => ipcRenderer.invoke('steam:list'),
   openSteamLogin: (): Promise<void> => ipcRenderer.invoke('steam:open-login'),
+  onGameRunning: (listener: (running: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, running: boolean) => listener(running);
+    ipcRenderer.on('game:changed', handler);
+    return () => ipcRenderer.removeListener('game:changed', handler);
+  },
+  performanceMetrics: () => ipcRenderer.invoke('performance:metrics'),
   isGameRunning: (): Promise<boolean> => ipcRenderer.invoke('game:running'),
   launchCurrentGame: (): Promise<void> => ipcRenderer.invoke('game:launch-current'),
   switchAccount: (steamId64: string, launchGame = true) => ipcRenderer.invoke('steam:switch', { steamId64, launchGame }),

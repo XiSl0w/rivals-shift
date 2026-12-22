@@ -53,6 +53,24 @@ async function marvelRivalsIsRunning(): Promise<boolean> {
   return (await taskListProcesses(MARVEL_RIVALS_PROCESS_NAMES)).length > 0;
 }
 
+// A zero signal only checks existence. Revalidate the image periodically in case
+// Windows reused a PID. Never use this shortcut for switching or terminating games.
+export function createGameProbe() {
+  let pid: number | undefined;
+  let expires = 0;
+  return async () => {
+    if (process.platform !== 'win32') return isMarvelRivalsRunning();
+    if (pid && Date.now() < expires) {
+      try { process.kill(pid, 0); return true; }
+      catch { /* Recheck the names on exit or access denial. */ }
+    }
+    const rows = await taskListProcesses(MARVEL_RIVALS_PROCESS_NAMES);
+    pid = rows[0]?.pid;
+    expires = Date.now() + 60_000;
+    return rows.length > 0;
+  };
+}
+
 export async function isMarvelRivalsRunning(): Promise<boolean> {
   if (process.platform === 'linux') return linuxGameRunning(MARVEL_RIVALS_PROCESS_NAMES);
   if (process.platform !== 'win32') return false;

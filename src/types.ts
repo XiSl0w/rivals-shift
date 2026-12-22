@@ -213,6 +213,7 @@ export type AppPreferences = {
   quickAccessShortcut: string;
   closeAction: 'ask' | 'tray' | 'quit';
   matchNotifications: boolean;
+  gamingMode: boolean;
   backgroundMonitoring: boolean;
   skipLauncher: boolean;
   directLaunchReminder: boolean;
@@ -323,6 +324,8 @@ export type RivalShiftApi = {
   onWindowMaximized(listener: (maximized: boolean) => void): () => void;
   listAccounts(): Promise<SteamSnapshot>;
   openSteamLogin(): Promise<void>;
+  onGameRunning(listener: (running: boolean) => void): () => void;
+  performanceMetrics?(): Promise<{ cpu: number; memoryMiB: number; processes: number }>;
   isGameRunning(): Promise<boolean>;
   launchCurrentGame(): Promise<void>;
   switchAccount(steamId64: string, launchGame?: boolean): Promise<{ ok: true; accountName: string }>;

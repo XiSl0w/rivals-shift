@@ -42,7 +42,7 @@ export class RivalsVisionLiveBrowser {
       // Let an in-flight poll finish before reloading a page that has paused its own polling.
       const reload = watch.latest ? setTimeout(() => {
         if (this.active === watch && !watch.window.webContents.isLoadingMainFrame()) watch.window.webContents.reload();
-      }, 1_500) : undefined;
+      }, 6_000) : undefined;
       watch.listeners.add(finish);
     });
   }
@@ -59,7 +59,11 @@ export class RivalsVisionLiveBrowser {
     const localSession = session.fromPartition('rival-shift-rivalsvision-live');
     localSession.setPermissionCheckHandler(() => false);
     localSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    const window = new BrowserWindow({ show: false, webPreferences: { session: localSession, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+    // The dashboard uses JSON. This isolated session never displays artwork or video.
+    localSession.webRequest.onBeforeRequest((request, callback) => {
+      callback({ cancel: ['image', 'media', 'font'].includes(request.resourceType) });
+    });
+    const window = new BrowserWindow({ show: false, webPreferences: { session: localSession, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: true } });
     const watch: Watch = { uid, window, listeners: new Set() };
     this.active = watch;
     const contents = window.webContents;

@@ -11,7 +11,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   quickAccessShortcut: 'CommandOrControl+Shift+R',
   closeAction: 'ask',
   matchNotifications: true,
-  backgroundMonitoring: false,
+  gamingMode: true, backgroundMonitoring: false,
   skipLauncher: false,
   directLaunchReminder: true,
   autoUpdates: true,

@@ -6,7 +6,8 @@ import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { isMarvelRivalsRunning, launchMarvelRivals, listSteamAccounts, openSteamLogin, switchSteamAccount } from './steam';
+import { GameMonitor } from './game-monitor';
+import { createGameProbe, isMarvelRivalsRunning, launchMarvelRivals, listSteamAccounts, openSteamLogin, switchSteamAccount } from './steam';
 import { ProfileStore } from './store';
 import { DiscordPresence } from './discord';
 import { getLauncherSkipStatus, setLauncherSkip } from './launcher-skip';
@@ -45,10 +46,8 @@ const rivalsVisionLiveBrowser = new RivalsVisionLiveBrowser();
 let rivalsVisionLiveRequest = 0;
 let tray: Tray | null = null;
 let monitoringTimer: NodeJS.Timeout | null = null;
-let gameLaunchTimer: NodeJS.Timeout | null = null;
+let gameMonitor: GameMonitor | undefined;
 let updateTimer: NodeJS.Timeout | null = null;
-let gameLaunchPollActive = false;
-let lastGameRunning = false;
 let managedLaunchPendingUntil = 0;
 let quitting = false;
 let closePromptOpen = false;
@@ -350,15 +349,27 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     }
     return saved;
   };
+  let monitoringBusy = false;
   const configureMonitoring = async (preferences?: AppPreferences) => {
     if (monitoringTimer) clearInterval(monitoringTimer);
     monitoringTimer = null;
     const current = preferences ?? await store.preferences();
-    if (current.backgroundMonitoring) monitoringTimer = setInterval(async () => {
-      if (current.rivalsDataMode === 'extension' && !rivalsDataBridge.status().connected) return;
-      const profiles = Object.values(await store.profiles()).filter((profile) => profile.uid.trim() || profile.inGameName.trim());
-      for (const profile of profiles) await syncWithNotification(profile.steamId64).catch(() => undefined);
-    }, 10 * 60_000);
+    if (current.backgroundMonitoring) {
+      const timer = setInterval(async () => {
+        const paused = () => timer !== monitoringTimer || (current.gamingMode && gameMonitor?.running);
+        if (monitoringBusy || paused()) return;
+        if (current.rivalsDataMode === 'extension' && !rivalsDataBridge.status().connected) return;
+        monitoringBusy = true;
+        try {
+          for (const profile of Object.values(await store.profiles())) {
+            if (paused()) break;
+            if (profile.uid.trim() || profile.inGameName.trim()) await syncWithNotification(profile.steamId64).catch(() => undefined);
+          }
+        } catch (error) { console.error('Background refresh failed:', error); }
+        finally { monitoringBusy = false; }
+      }, 10 * 60_000);
+      monitoringTimer = timer;
+    }
   };
   const showDirectLaunchReminder = async () => {
     const preferences = await store.preferences();
@@ -372,20 +383,12 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       notification.show();
     }
   };
-  const pollGameLaunch = async () => {
-    if (gameLaunchPollActive) return;
-    gameLaunchPollActive = true;
-    try {
-      const running = await isMarvelRivalsRunning();
-      if (running && !lastGameRunning) {
-        if (Date.now() <= managedLaunchPendingUntil) managedLaunchPendingUntil = 0;
-        else await showDirectLaunchReminder();
-      }
-      if (!running && managedLaunchPendingUntil && Date.now() > managedLaunchPendingUntil) managedLaunchPendingUntil = 0;
-      lastGameRunning = running;
-    } catch (error) { console.error('Could not monitor Marvel Rivals launch state:', error); }
-    finally { gameLaunchPollActive = false; }
-  };
+  gameMonitor = new GameMonitor(createGameProbe(), (running, initial) => {
+    mainWindow?.webContents.send('game:changed', running);
+    if (process.platform !== 'win32' || initial || !running) return;
+    if (Date.now() <= managedLaunchPendingUntil) managedLaunchPendingUntil = 0;
+    else void showDirectLaunchReminder().catch(console.error);
+  });
   ipcMain.handle('steam:list', () => listSteamAccounts());
   ipcMain.handle('window:minimize', () => mainWindow?.minimize());
   ipcMain.handle('window:toggle-maximize', () => {
@@ -396,7 +399,15 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('window:close', () => mainWindow?.close());
   ipcMain.handle('window:is-maximized', () => Boolean(mainWindow?.isMaximized()));
   ipcMain.handle('steam:open-login', () => openSteamLogin());
-  ipcMain.handle('game:running', () => isMarvelRivalsRunning());
+  ipcMain.handle('game:running', () => gameMonitor!.read());
+  ipcMain.handle('performance:metrics', () => {
+    const metrics = app.getAppMetrics();
+    return {
+      processes: metrics.length,
+      cpu: metrics.reduce((sum, item) => sum + item.cpu.percentCPUUsage, 0),
+      memoryMiB: metrics.reduce((sum, item) => sum + item.memory.workingSetSize, 0) / 1024,
+    };
+  });
   ipcMain.handle('game:launch-current', () => launchCurrentGame());
   ipcMain.handle('steam:switch', async (_event, args: { steamId64: string; launchGame: boolean }) => {
     const result = await performSwitch(args.steamId64, args.launchGame);
@@ -644,12 +655,11 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   void registerQuickShortcut().catch((error) => console.error('Could not register quick-access shortcut:', error));
   void configureMonitoring();
   void configureUpdates(existingPreferences, true);
-  void isMarvelRivalsRunning().then((running) => { lastGameRunning = running; }).catch((error) => console.error('Could not read Marvel Rivals state:', error));
-  if (process.platform === 'win32') gameLaunchTimer = setInterval(() => { void pollGameLaunch(); }, 2_500);
+  void gameMonitor.start();
   void store.preferences().then((preferences) => applyStartupMode(preferences.startupMode));
   discord.start(existingPreferences.discordRichPresence);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on('before-quit', () => { quitting = true; if (monitoringTimer) clearInterval(monitoringTimer); if (gameLaunchTimer) clearInterval(gameLaunchTimer); if (updateTimer) clearInterval(updateTimer); globalShortcut.unregisterAll(); rivalsDataBridge?.close(); rivalsVisionLiveRequest += 1; rivalsVisionLiveBrowser.stop(); void discord?.stop(); });
+app.on('before-quit', () => { quitting = true; if (monitoringTimer) clearInterval(monitoringTimer); gameMonitor?.stop(); if (updateTimer) clearInterval(updateTimer); globalShortcut.unregisterAll(); rivalsDataBridge?.close(); rivalsVisionLiveRequest += 1; rivalsVisionLiveBrowser.stop(); void discord?.stop(); });
 app.on('window-all-closed', () => {});

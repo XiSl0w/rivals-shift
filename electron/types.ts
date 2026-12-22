@@ -211,6 +211,7 @@ export type AppPreferences = {
   quickAccessShortcut: string;
   closeAction: 'ask' | 'tray' | 'quit';
   matchNotifications: boolean;
+  gamingMode: boolean;
   backgroundMonitoring: boolean;
   skipLauncher: boolean;
   directLaunchReminder: boolean;

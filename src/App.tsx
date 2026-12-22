@@ -1,4 +1,5 @@
 import { useFolders, FolderLabel, CardGrip } from './folders';
+import { Performance, useWindowVisibility } from './Performance';
 import { AppearanceControls, useAppearance } from './Appearance';
 import { setAccent } from './appearance-settings';
 import { appVersion, ReleaseCenter, ReleaseSummary, useReleaseCenter } from './ReleaseCenter';
@@ -129,7 +130,7 @@ export function App() {
   const [storagePath, setStoragePath] = useState('');
   const [launcherSkipStatus, setLauncherSkipStatus] = useState<LauncherSkipStatus>({ available: false, enabled: false, message: 'Checking Marvel Rivals installation...' });
   const [extensionStatus, setExtensionStatus] = useState<RivalsDataExtensionStatus>({ connected: false, lastSeen: null, extensionPath: '', pendingJobs: 0, message: 'Checking Rivals Data extension...' });
-  const [preferences, setPreferences] = useState<AppPreferences>({ theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, discordShowCount: true, discordSecondLine: '', quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' });
+  const [preferences, setPreferences] = useState<AppPreferences>({ theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, discordShowCount: true, discordSecondLine: '', quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, gamingMode: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' });
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus>({ enabled: true, configured: false, state: 'unconfigured', currentVersion: appVersion, message: 'Checking update configuration…' });
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState('');
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -182,8 +183,8 @@ export function App() {
       setBulkRefreshing(true);
     }
     try {
-      const [steam, linked, savedPath, launcherSkip, extension, savedPreferences, running, savedPlayers, hidden] = await Promise.all([
-        api.listAccounts(), api.getProfiles(), api.getStoragePath(), api.getLauncherSkipStatus(), api.getRivalsDataExtensionStatus(), api.getPreferences(), api.isGameRunning(), api.getFavoritePlayers(), api.getHiddenAccounts(),
+      const [steam, linked, savedPath, launcherSkip, extension, savedPreferences, savedPlayers, hidden] = await Promise.all([
+        api.listAccounts(), api.getProfiles(), api.getStoragePath(), api.getLauncherSkipStatus(), api.getRivalsDataExtensionStatus(), api.getPreferences(), api.getFavoritePlayers(), api.getHiddenAccounts(),
       ]);
       setSnapshot(steam);
       setProfiles(linked);
@@ -191,7 +192,6 @@ export function App() {
       setLauncherSkipStatus(launcherSkip);
       setExtensionStatus(extension);
       setPreferences(savedPreferences);
-      setGameRunning(running);
       setFavoritePlayers(savedPlayers);
       setHiddenAccounts(hidden);
       setSelectedId((current) => current && steam.accounts.some((account) => account.steamId64 === current && !hidden.includes(account.steamId64))
@@ -280,28 +280,35 @@ export function App() {
     };
   }, []);
   useEffect(() => api.onGameLaunchReminder(setToast), []);
+  const visible = useWindowVisibility();
+  const gaming = preferences.gamingMode && gameRunning;
   useEffect(() => {
-    let active = true;
-    const update = async () => {
-      try { const running = await api.isGameRunning(); if (active) setGameRunning(running); }
-      catch { /* Keep the last known state when process detection is unavailable. */ }
-    };
-    const timer = window.setInterval(() => void update(), 2_500);
-    return () => { active = false; window.clearInterval(timer); };
+    let awaitingInitialState = true;
+    const unsubscribe = api.onGameRunning(running => {
+      awaitingInitialState = false;
+      setGameRunning(running);
+    });
+    void api.isGameRunning().then(running => {
+      if (awaitingInitialState) setGameRunning(running);
+    }).catch(() => undefined);
+    return () => { awaitingInitialState = false; unsubscribe(); };
   }, []);
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-gaming', gaming);
+  }, [gaming]);
   useEffect(() => api.onAppPrompt((prompt) => {
     setRememberPromptChoice(false);
     setRespondingToPrompt(false);
     setAppPrompt(prompt);
   }), []);
   useEffect(() => {
-    if (activeTab !== 'players' || !favoritePlayers.length) return;
+    if (activeTab !== 'players' || !favoritePlayers.length || gaming || !visible) return;
     const timer = window.setInterval(async () => {
       try { setFavoritePlayers(await api.refreshFavoritePlayers()); }
       catch { /* Keep the last known presence when Rivals Data is temporarily unavailable. */ }
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [activeTab, favoritePlayers.length]);
+  }, [activeTab, favoritePlayers.length, gaming, visible]);
 
   const availableRanks = useMemo(() => rankFilterOptions(profiles), [profiles]);
   const library = useFolders({
@@ -332,6 +339,18 @@ export function App() {
   const linked = hasIdentity(profile);
   const visibleAccounts = snapshot.accounts.filter((account) => !hiddenAccounts.includes(account.steamId64));
   const linkedCount = visibleAccounts.filter((account) => hasIdentity(profiles[account.steamId64])).length;
+
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !gameRunning && !liveSearchActive) {
+      // Release the hidden feed on exit. Keep the captured post-match roster.
+      liveRequest.current += 1;
+      setCheckingLiveMatch(false);
+      setLiveMatch(null);
+      setVisionLiveCheck(null);
+    }
+    wasRunning.current = gameRunning;
+  }, [gameRunning, liveSearchActive]);
 
   const [trackingPaused, setTrackingPaused] = useState(false);
   const visionGame = usesRivalsVision ? visionLiveSnapshot?.game : undefined;
@@ -473,7 +492,6 @@ export function App() {
     try {
       await api.launchCurrentGame();
       setToast('Launching Marvel Rivals with the current Steam account.');
-      setGameRunning(await api.isGameRunning());
     } catch (error) { setToast(error instanceof Error ? error.message : 'Could not launch Marvel Rivals.'); }
     finally { setLaunchingCurrentGame(false); }
   };
@@ -560,10 +578,10 @@ export function App() {
   // Keep one provider request at a time. Manual searches and name reveals take priority.
   useEffect(() => {
     if (!monitorMatch || checkingLiveMatch || liveSearchActive || (!usesRivalsVision && resolvingHiddenLiveNames)) return;
-    const delay = Math.max(30_000, (visionLiveCheck?.retryAt ?? 0) - Date.now());
+    const delay = Math.max(gaming ? 60_000 : 30_000, (visionLiveCheck?.retryAt ?? 0) - Date.now());
     const timer = window.setTimeout(() => void checkLiveMatch('refresh', true), delay);
     return () => window.clearTimeout(timer);
-  }, [monitorMatch, checkingLiveMatch, liveSearchActive, resolvingHiddenLiveNames, usesRivalsVision,
+  }, [monitorMatch, gaming, checkingLiveMatch, liveSearchActive, resolvingHiddenLiveNames, usesRivalsVision,
     currentSession?.steamId64, currentLiveUid, visionLiveCheck, liveMatch?.checkedAt]);
 
   useEffect(() => {
@@ -649,11 +667,11 @@ export function App() {
   };
 
   useEffect(() => {
-    if (activeTab !== 'players' || !playerAutoRefresh || playerQuery.trim().length < 2) return;
+    if (activeTab !== 'players' || !visible || !playerAutoRefresh || playerQuery.trim().length < 2) return;
     void searchPlayers();
     const timer = window.setInterval(() => void searchPlayers(), playerSearchInterval);
     return () => window.clearInterval(timer);
-  }, [activeTab, playerAutoRefresh, playerQuery, playerSearchInterval]);
+  }, [activeTab, playerAutoRefresh, playerQuery, playerSearchInterval, visible]);
 
   useEffect(() => {
     if (activeTab !== 'players') setPlayerAutoRefresh(false);
@@ -755,11 +773,11 @@ export function App() {
   }, [postMatchLooking]);
 
   useEffect(() => {
-    if (activeTab !== 'top-sniper' || !topSniperActive) return;
+    if (activeTab !== 'top-sniper' || !topSniperActive || !visible) return;
     void refreshTopSnipers();
     const timer = window.setInterval(() => void refreshTopSnipers(), 5_000);
     return () => window.clearInterval(timer);
-  }, [activeTab, topSniperActive]);
+  }, [activeTab, topSniperActive, visible]);
 
   const liveGameProps: LiveGameProps = {
     account: currentSession, profile: currentProfile, snapshot: liveMatch, loading: checkingLiveMatch, searching: liveSearchActive,
@@ -865,7 +883,7 @@ export function App() {
         onOpenPreview={(uid) => api.openPlayerProfile(uid, 'rivalsvision-live')}
         onAccounts={() => setActiveTab('accounts')}
       /> : <LiveGamePage {...liveGameProps} />
-    ) : activeTab === 'post-match' ? <PostMatchPage capturedPlayers={postMatchSourcePlayers(lastCapturedMatch)} selectedUids={postMatchSelectedUids} players={postMatchPlayers} looking={postMatchLooking} refreshing={postMatchRefreshing} onTogglePlayer={togglePostMatchPlayer} onSelectAll={() => setPostMatchSelectedUids(postMatchSourcePlayers(lastCapturedMatch).map((player) => player.uid))} onClearSelection={() => setPostMatchSelectedUids([])} onStart={startPostMatchLookup} onStop={stopPostMatchLookup} /> : <SettingsPage onChangelog={releases.show} linux={snapshot.platform === 'linux'} extension={extensionStatus} launcherSkip={launcherSkipStatus} updateStatus={updateStatus} preferences={preferences} onBack={() => setActiveTab('accounts')} onOpenDiscord={() => api.openDiscordInvite()} onRefreshExtension={async () => setExtensionStatus(await api.getRivalsDataExtensionStatus())} onOpenExtensionFolder={() => api.openRivalsDataExtensionFolder()} onSetLauncherSkip={async (enabled) => { try { const status = await api.setLauncherSkip(enabled); setLauncherSkipStatus(status); setToast(status.message); } catch (error) { setToast(error instanceof Error ? error.message : 'Could not change launcher skip.'); } }} onSetPreference={updatePreference} onCheckUpdates={async () => { await api.checkForUpdates().catch(() => setToast('Could not check for updates.')); }} onInstallUpdate={() => api.installUpdate()} onBackup={() => setModal('backup')} />}
+    ) : activeTab === 'post-match' ? <PostMatchPage capturedPlayers={postMatchSourcePlayers(lastCapturedMatch)} selectedUids={postMatchSelectedUids} players={postMatchPlayers} looking={postMatchLooking} refreshing={postMatchRefreshing} onTogglePlayer={togglePostMatchPlayer} onSelectAll={() => setPostMatchSelectedUids(postMatchSourcePlayers(lastCapturedMatch).map((player) => player.uid))} onClearSelection={() => setPostMatchSelectedUids([])} onStart={startPostMatchLookup} onStop={stopPostMatchLookup} /> : <SettingsPage running={gameRunning} visible={visible} onChangelog={releases.show} linux={snapshot.platform === 'linux'} extension={extensionStatus} launcherSkip={launcherSkipStatus} updateStatus={updateStatus} preferences={preferences} onBack={() => setActiveTab('accounts')} onOpenDiscord={() => api.openDiscordInvite()} onRefreshExtension={async () => setExtensionStatus(await api.getRivalsDataExtensionStatus())} onOpenExtensionFolder={() => api.openRivalsDataExtensionFolder()} onSetLauncherSkip={async (enabled) => { try { const status = await api.setLauncherSkip(enabled); setLauncherSkipStatus(status); setToast(status.message); } catch (error) { setToast(error instanceof Error ? error.message : 'Could not change launcher skip.'); } }} onSetPreference={updatePreference} onCheckUpdates={async () => { await api.checkForUpdates().catch(() => setToast('Could not check for updates.')); }} onInstallUpdate={() => api.installUpdate()} onBackup={() => setModal('backup')} />}
 
     {modal === 'link' && selected && <ProfileModal account={selected} profile={profile} storagePath={storagePath} onClose={() => setModal(null)} onSave={async (next) => {
       const saved = await api.saveProfile(next);
@@ -1271,12 +1289,13 @@ function TopSniperRow({ player, now, onOpenProfile }: { player: TopSniperPlayer;
 
 function TopSniperPage({ players, loading, active, error, updatedAt, onStart, onStop, onRefresh, onOpenProfile }: { players: TopSniperPlayer[]; loading: boolean; active: boolean; error: string; updatedAt: string | null; onStart: () => void; onStop: () => void; onRefresh: () => Promise<void>; onOpenProfile: (uid: string) => Promise<void> }) {
   const [now, setNow] = useState(Date.now());
+  const visible = useWindowVisibility();
   useEffect(() => {
-    if (!active) return;
+    if (!active || !visible) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, [active]);
+  }, [active, visible]);
   const groups = [
     { id: 'queue' as const, eyebrow: 'IN QUEUE', title: 'Queue targets', empty: 'No top-1,000 players are queued right now.' },
     { id: 'game' as const, eyebrow: 'IN GAME', title: 'Active games', empty: 'No top-1,000 players are in a game right now.' },
@@ -1358,7 +1377,7 @@ function BrowserSupport({ compact = false }: { compact?: boolean }) {
   </div>;
 }
 
-function SettingsPage({ onChangelog, linux, extension, launcherSkip, updateStatus, preferences, onBack, onOpenDiscord, onRefreshExtension, onOpenExtensionFolder, onSetLauncherSkip, onSetPreference, onCheckUpdates, onInstallUpdate, onBackup }: { onChangelog: () => void; linux: boolean; extension: RivalsDataExtensionStatus; launcherSkip: LauncherSkipStatus; updateStatus: AppUpdateStatus; preferences: AppPreferences; onBack: () => void; onOpenDiscord: () => Promise<void>; onRefreshExtension: () => Promise<void>; onOpenExtensionFolder: () => Promise<void>; onSetLauncherSkip: (enabled: boolean) => Promise<void>; onSetPreference: <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => Promise<void>; onCheckUpdates: () => Promise<void>; onInstallUpdate: () => Promise<void>; onBackup: () => void }) {
+function SettingsPage({ running, visible, onChangelog, linux, extension, launcherSkip, updateStatus, preferences, onBack, onOpenDiscord, onRefreshExtension, onOpenExtensionFolder, onSetLauncherSkip, onSetPreference, onCheckUpdates, onInstallUpdate, onBackup }: { running: boolean; visible: boolean; onChangelog: () => void; linux: boolean; extension: RivalsDataExtensionStatus; launcherSkip: LauncherSkipStatus; updateStatus: AppUpdateStatus; preferences: AppPreferences; onBack: () => void; onOpenDiscord: () => Promise<void>; onRefreshExtension: () => Promise<void>; onOpenExtensionFolder: () => Promise<void>; onSetLauncherSkip: (enabled: boolean) => Promise<void>; onSetPreference: <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => Promise<void>; onCheckUpdates: () => Promise<void>; onInstallUpdate: () => Promise<void>; onBackup: () => void }) {
   const [statusDraft, setStatusDraft] = useState(preferences.discordSecondLine);
   useEffect(() => setStatusDraft(preferences.discordSecondLine), [preferences.discordSecondLine]);
   const [protectedFile, setProtectedFile] = useState<boolean>();
@@ -1384,6 +1403,8 @@ function SettingsPage({ onChangelog, linux, extension, launcherSkip, updateStatu
     </div>
 
     <ZoomControl />
+
+    <Performance enabled={preferences.gamingMode} running={running} visible={visible} read={api.performanceMetrics} onChange={value => void onSetPreference('gamingMode', value)} />
 
     <div className="integration-block privacy-settings-block">
       <div className="integration-heading"><LockKeyhole size={16} /><div><b>Privacy mode</b><span>Protect account identities while streaming or sharing your screen</span></div><i className={preferences.privacyMode ? 'ok' : ''} /></div>
@@ -1483,7 +1504,7 @@ function SettingsPage({ onChangelog, linux, extension, launcherSkip, updateStatu
     <div className="integration-block">
       <div className="integration-heading"><Bell size={16} /><div><b>Match monitoring</b><span>Post-match alerts and fresh daily/weekly summaries</span></div><i className={preferences.matchNotifications ? 'ok' : ''} /></div>
       <label className="toggle-row integration-toggle"><div><b>Post-match notifications</b><span>Show the result, hero, and KDA when a new match appears.</span></div><input type="checkbox" checked={preferences.matchNotifications} onChange={(event) => void onSetPreference('matchNotifications', event.target.checked)} /><i /></label>
-      <label className="toggle-row integration-toggle"><div><b>Background monitoring</b><span>Check linked profiles every 10 minutes while Rival Shift is running.</span></div><input type="checkbox" checked={preferences.backgroundMonitoring} onChange={(event) => void onSetPreference('backgroundMonitoring', event.target.checked)} /><i /></label>
+      <label className="toggle-row integration-toggle"><div><b>Background monitoring</b><span>Check linked profiles every 10 minutes outside Gaming Mode.</span></div><input type="checkbox" checked={preferences.backgroundMonitoring} onChange={(event) => void onSetPreference('backgroundMonitoring', event.target.checked)} /><i /></label>
     </div>
 
     <div className="integration-block">

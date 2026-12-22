@@ -1974,3 +1974,18 @@ dialog.vision-notice .primary-button { margin-left: auto; }
 .presence-line small {color:var(--muted);font-size:10px;}
 .presence-line input {min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.16);color:inherit;font:inherit;}
 .presence-line input:focus {outline:2px solid var(--accent);}
+
+.app-usage { margin-top: 14px; }
+.app-usage .text-button { color: var(--accent-2); font-size: 11px; }
+.app-usage button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.app-usage dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.app-usage dl div { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--field-bg); }
+.app-usage dt, .app-usage p { color: var(--muted); font-size: 11px; }
+.app-usage dd { margin: 4px 0 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+:root[data-background] *, :root[data-background] *::before, :root[data-background] *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+:root[data-gaming] :is(.account-card, .integration-block, .primary-button) { transition: none; }
+
+:root[data-gaming] .account-card.current-session-card { animation: none; opacity: 1; }

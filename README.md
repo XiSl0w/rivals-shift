@@ -37,7 +37,7 @@ Rival Shift is an Electron account switcher for **Marvel Rivals** on Windows and
 ## Linux and Steam Deck (preview)
 
 1. On Steam Deck, switch to Desktop Mode. Open Steam, sign in to each account with **Remember me**, and close Marvel Rivals.
-2. Download the x86-64 AppImage. In Dolphin, open **Properties → Permissions**, allow execution and open the file directly outside Steam. On Debian or Ubuntu you can instead install the amd64 package with `sudo apt install ./Rival-Shift-0.9.55-linux-amd64.deb`.
+2. Download the x86-64 AppImage. In Dolphin, open **Properties → Permissions**, allow execution and open the file directly outside Steam. On Debian or Ubuntu you can instead install the amd64 package with `sudo apt install ./Rival-Shift-0.9.56-linux-amd64.deb`.
 3. Launch Rival Shift as your normal user. Select a saved account and choose whether to start Marvel Rivals. Rival Shift asks Steam to exit, backs up `config/loginusers.vdf` as `loginusers.vdf_last`, updates the selection, and restarts Steam. Complete any sign-in prompts in Steam.
 
 Native and Flatpak Steam are supported. If both are installed, open the desired client first. The app needs the corresponding `steam` or `flatpak` command and `ps`. Game launch uses Steam's existing compatibility settings. Account switching restarts Steam, so use Desktop Mode outside the Steam library. Gaming Mode is unsupported.
@@ -72,7 +72,7 @@ The bundle is written to `release/linux/`.
 
 ## Windows installation and sharing
 
-Run `release/Rival Shift Setup 0.9.55.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
+Run `release/Rival Shift Setup 0.9.56.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
 
 For public distribution, share the setup executable together with the project license and third-party notices, publish a SHA-256 checksum, and use a trusted Windows code-signing certificate so SmartScreen can identify the publisher. Keep the source-code offer/repository available as required by GPL-3.0.
 
@@ -140,6 +140,12 @@ The Steam-library refresh button loads every linked profile using the selected c
 ## Local profile encryption
 
 Export a password-protected backup before enabling **Settings → Privacy mode → Encrypt local profiles**. This optional setting protects the main profile file with your OS account's key store. It does not encrypt Steam's own files, the paired extension, caches or existing exports. Linux needs a supported unlocked keyring. If the keyring is unavailable the app refuses to overwrite encrypted data. Turn encryption off before downgrading or use a portable backup to migrate to another account.
+
+## Performance
+
+Automatic Gaming Mode is on by default in Settings → Performance. While the game or its launcher is detected it pauses scheduled profile and favorite refreshes, turns off the current account glow animation, and checks Discord's background match status once a minute instead of every 30 seconds. Manual refreshes and live searches remain available. When minimized or hidden, Rival Shift pauses animations, player auto-search and Top Sniper scans until you return.
+
+Open App diagnostics to sample Rival Shift's CPU and memory across its processes every two seconds. Sampling stops when you close the panel, leave Settings or hide the window. These readings describe Rival Shift, not game FPS. Shared pages can count toward more than one process.
 
 ## Discord Rich Presence
 

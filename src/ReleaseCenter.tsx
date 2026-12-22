@@ -1,12 +1,12 @@
 import releases from './releases.json';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronDown, FolderOpen, GripVertical, History, LockKeyhole, Megaphone, Palette, X } from 'lucide-react';
+import { Activity, Gamepad2, ArrowUpRight, ChevronDown, FolderOpen, GripVertical, History, LockKeyhole, Megaphone, Palette, X } from 'lucide-react';
 import { version } from '../package.json';
 import './release-center.css';
 
 export const appVersion = version;
 const [latest, ...history] = releases;
-const icons: Record<string, typeof History> = { FolderOpen, GripVertical, Palette, LockKeyhole };
+const icons: Record<string, typeof History> = { Activity, Gamepad2, FolderOpen, GripVertical, Palette, LockKeyhole };
 const readKey = 'rival-shift.last-read-release';
 
 export function ReleaseSummary({ onOpen }: { onOpen: () => void }) {
