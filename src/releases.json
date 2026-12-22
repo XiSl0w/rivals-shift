@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.9.55",
+    "title": "A new look on Discord",
+    "teaser": "Show your rank, match and map, or write your own status.",
+    "changes": [
+      { "icon": "Palette", "title": "New Discord presence", "text": "The RS icon now sits alongside your rank badge. See rank points and live match details when available." },
+      { "icon": "History", "title": "Live matches across tabs", "text": "Your match timer keeps running while you browse Rival Shift. Live status follows the linked Steam session." },
+      { "icon": "LockKeyhole", "title": "Choose what you share", "text": "Hide your account count or set a custom second line in Settings. Privacy mode hides your player, rank and match details." }
+    ]
+  },
+  {
     "version": "0.9.54",
     "title": "Make the library yours",
     "teaser": "Color-code your folders, drag accounts into order and choose your own accent.",

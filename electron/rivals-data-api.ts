@@ -324,6 +324,7 @@ export function normalizeLiveMatchResponse(profile: RivalProfile, profilePayload
     status: 'in-game',
     checkedAt: new Date().toISOString(),
     playerName: profile.inGameName || text(object(profilePayload).name) || profile.uid,
+    map: text(live.map_name) || text(object(live.map).name) || text(status.map_name) || (typeof live.map === 'string' ? text(live.map) : undefined),
     mode: text(live.mode ?? live.game_mode) || liveModeName(status.game_play_mode_id ?? live.game_play_mode_id ?? live.mode_id),
     elapsed: text(live.elapsed) || elapsedTime(status.start_time ?? live.start_time),
     teams,

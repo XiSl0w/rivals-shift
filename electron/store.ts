@@ -6,7 +6,7 @@ import type { AppPreferences, RankHistoryPoint, RivalProfile, TrackedPlayer } fr
 const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'nebula',
   rivalsDataMode: 'rivalsvision',
-  discordRichPresence: true,
+  discordRichPresence: true, discordShowCount: true, discordSecondLine: '',
   quickSwitchShortcut: false,
   quickAccessShortcut: 'CommandOrControl+Shift+R',
   closeAction: 'ask',

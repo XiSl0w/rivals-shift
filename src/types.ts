@@ -174,6 +174,7 @@ export type LiveMatchTeam = {
 };
 
 export type LiveMatchSnapshot = {
+  map?: string;
   status: 'in-game' | 'offline';
   checkedAt: string;
   playerName?: string;
@@ -184,6 +185,12 @@ export type LiveMatchSnapshot = {
 };
 
 export type DiscordLivePresence = {
+  points?: number;
+  map?: string;
+  startedAt?: string;
+  matchId?: string;
+  hideCount?: boolean;
+  customLine?: string;
   status: 'idle' | 'checking' | 'in-game' | 'offline';
   playerName?: string;
   mode?: string;
@@ -200,6 +207,8 @@ export type AppPreferences = {
   theme: 'nebula' | 'tide' | 'ember' | 'verdant';
   rivalsDataMode: RivalsDataMode;
   discordRichPresence: boolean;
+  discordShowCount: boolean;
+  discordSecondLine: string;
   quickSwitchShortcut: boolean;
   quickAccessShortcut: string;
   closeAction: 'ask' | 'tray' | 'quit';

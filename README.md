@@ -29,7 +29,7 @@ Rival Shift is an Electron account switcher for **Marvel Rivals** on Windows and
 - Can notify when Marvel Rivals is launched directly while launch-only features are enabled, and can start with Windows either as a visible window or in the system tray.
 - On Windows, supports optional background auto-update checks through an electron-builder HTTPS release feed.
 - Stores profile links in Electron's permanent user-data folder. It never asks for or stores Steam passwords.
-- Offers optional Discord Rich Presence, tracks live-game status while the Live Game tab is active, and reconnects in the background when Discord is opened later.
+- Offers optional Discord Rich Presence with live match tracking across tabs and automatic reconnection.
 - Opens Steam's login form from the app so another remembered account can be added quickly.
 - Shows Steam profile avatars with a local initials fallback when an avatar cannot be loaded.
 - Includes an expandable navigation sidebar.
@@ -37,7 +37,7 @@ Rival Shift is an Electron account switcher for **Marvel Rivals** on Windows and
 ## Linux and Steam Deck (preview)
 
 1. On Steam Deck, switch to Desktop Mode. Open Steam, sign in to each account with **Remember me**, and close Marvel Rivals.
-2. Download the x86-64 AppImage. In Dolphin, open **Properties → Permissions**, allow execution and open the file directly outside Steam. On Debian or Ubuntu you can instead install the amd64 package with `sudo apt install ./Rival-Shift-0.9.54-linux-amd64.deb`.
+2. Download the x86-64 AppImage. In Dolphin, open **Properties → Permissions**, allow execution and open the file directly outside Steam. On Debian or Ubuntu you can instead install the amd64 package with `sudo apt install ./Rival-Shift-0.9.55-linux-amd64.deb`.
 3. Launch Rival Shift as your normal user. Select a saved account and choose whether to start Marvel Rivals. Rival Shift asks Steam to exit, backs up `config/loginusers.vdf` as `loginusers.vdf_last`, updates the selection, and restarts Steam. Complete any sign-in prompts in Steam.
 
 Native and Flatpak Steam are supported. If both are installed, open the desired client first. The app needs the corresponding `steam` or `flatpak` command and `ps`. Game launch uses Steam's existing compatibility settings. Account switching restarts Steam, so use Desktop Mode outside the Steam library. Gaming Mode is unsupported.
@@ -72,7 +72,7 @@ The bundle is written to `release/linux/`.
 
 ## Windows installation and sharing
 
-Run `release/Rival Shift Setup 0.9.54.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
+Run `release/Rival Shift Setup 0.9.55.exe`. The borderless custom bootstrapper contains the desktop application and its browser-extension files; recipients do not need the source tree or `node_modules`.
 
 For public distribution, share the setup executable together with the project license and third-party notices, publish a SHA-256 checksum, and use a trusted Windows code-signing certificate so SmartScreen can identify the publisher. Keep the source-code offer/repository available as required by GPL-3.0.
 
@@ -143,7 +143,9 @@ Export a password-protected backup before enabling **Settings → Privacy mode �
 
 ## Discord Rich Presence
 
-Rich Presence is enabled by default and can be turned on or off in Settings. It uses the built-in Rival Shift application ID, and Discord's desktop app must be running. When the selected account has cached player data, Discord shows `Viewing <account name>`, the current rank, and the public rank artwork as the small badge over the Rival Shift logo. For privacy, Rival Shift never falls back to a Steam username or sends an identity before player data is available.
+Rich Presence is enabled by default and requires the Discord desktop app. Settings lets you disable it, hide the account count or replace the automatic second line with your own text. Privacy mode hides player details, custom text and match information. Account count visibility is separate.
+
+When Marvel Rivals is running, Rival Shift checks the linked Steam session for matches using RivalsVision or the Rivals Data API. Browser extension users start searches manually to avoid opening extra tabs. Live status follows you across tabs. Match time uses the provider's start time or elapsed time when available and otherwise starts at detection.
 
 ## License and attribution
 

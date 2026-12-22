@@ -35,6 +35,7 @@ export type RivalsVisionLiveSnapshot = {
   game?: {
     id?: string;
     mode?: string;
+    startedAt?: string;
     map?: string;
     mapImage?: string;
     mapMode?: string;
@@ -163,6 +164,7 @@ export function parseRivalsVisionLiveSnapshot(input: unknown, expectedUid?: stri
     ...snapshot,
     capturedAt: time(game.updated_at) ?? time(game.fetched_at) ?? snapshot.capturedAt,
     game: {
+      startedAt: time(game.start_time ?? game.started_at ?? game.battle_start_time),
       id: text(game.battle_id), mode: text(game.mode), map: text(map.name), mapImage: artwork(object(map.images)['1280']) ?? artwork(map.image), mapMode: text(map.mode),
       teams: teams.map(([camp, roster]) => {
         const counts = new Map<string, number>();

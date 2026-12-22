@@ -129,7 +129,7 @@ export function App() {
   const [storagePath, setStoragePath] = useState('');
   const [launcherSkipStatus, setLauncherSkipStatus] = useState<LauncherSkipStatus>({ available: false, enabled: false, message: 'Checking Marvel Rivals installation...' });
   const [extensionStatus, setExtensionStatus] = useState<RivalsDataExtensionStatus>({ connected: false, lastSeen: null, extensionPath: '', pendingJobs: 0, message: 'Checking Rivals Data extension...' });
-  const [preferences, setPreferences] = useState<AppPreferences>({ theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' });
+  const [preferences, setPreferences] = useState<AppPreferences>({ theme: 'nebula', rivalsDataMode: 'rivalsvision', discordRichPresence: true, discordShowCount: true, discordSecondLine: '', quickSwitchShortcut: false, quickAccessShortcut: 'CommandOrControl+Shift+R', closeAction: 'ask', matchNotifications: true, backgroundMonitoring: false, skipLauncher: false, directLaunchReminder: true, autoUpdates: true, privacyMode: false, startupMode: 'off' });
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus>({ enabled: true, configured: false, state: 'unconfigured', currentVersion: appVersion, message: 'Checking update configuration…' });
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState('');
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -333,20 +333,37 @@ export function App() {
   const visibleAccounts = snapshot.accounts.filter((account) => !hiddenAccounts.includes(account.steamId64));
   const linkedCount = visibleAccounts.filter((account) => hasIdentity(profiles[account.steamId64])).length;
 
-  // Privacy rule: presence only uses a manually linked Marvel Rivals identity with cached player data.
+  const [trackingPaused, setTrackingPaused] = useState(false);
+  const visionGame = usesRivalsVision ? visionLiveSnapshot?.game : undefined;
+  const inMatch = usesRivalsVision ? Boolean(visionGame) : liveMatch?.status === 'in-game';
+  const monitorMatch = preferences.discordRichPresence && !preferences.privacyMode && !trackingPaused
+    && Boolean(currentLiveUid && currentProfile?.stats && currentProfile.inGameName.trim())
+    && (gameRunning || inMatch) && liveTransport !== 'extension' && visionLiveSnapshot?.state !== 'private';
+  const trackingSession = inMatch || liveSearchActive || monitorMatch || activeTab === 'live-game';
+  const presenceProfile = trackingSession ? currentProfile : profile;
+  const stats = preferences.privacyMode ? undefined : presenceProfile?.stats;
+  const presenceName = stats ? presenceProfile?.inGameName.trim() || '' : '';
+  const tracked = stats && visionGame?.teams.flatMap(team => team.players).find(player => player.tracked);
+  const presenceRank = stats ? (tracked?.rank || stats.rank?.trim() || 'Unranked')
+    .replace(/ (I{1,3})$/, (_, division: string) => ' ' + division.length) : '';
+  const presencePoints = tracked?.points ?? (/^(Eternity|One Above All)$/i.test(presenceRank)
+    ? stats?.rankScore : stats?.rankProgress ?? rankProgressValue(stats?.rankScore, presenceRank));
+  const presenceStatus = inMatch ? 'in-game' : liveSearchActive ? 'checking'
+    : trackingSession && (visionLiveSnapshot || liveMatch) ? 'offline' : 'idle';
+  const matchId = inMatch ? [currentLiveUid, visionGame?.id || visionGame?.map || liveMatch?.map || 'live'].join('/') : undefined;
+  const map = visionGame?.map || liveMatch?.map;
+  const mode = visionGame?.mode || liveMatch?.mode;
+  const icon = stats?.rankIconRemoteUrl || stats?.rankIconUrl || '';
   useEffect(() => {
-    const presenceProfile = activeTab === 'live-game' ? currentProfile : profile;
-    const presenceName = !preferences.privacyMode && presenceProfile?.stats ? presenceProfile.inGameName.trim() : '';
-    const presenceRank = presenceProfile?.stats ? presenceProfile.stats.rank?.trim() || 'Unranked' : '';
-    const liveGame: DiscordLivePresence | undefined = activeTab === 'live-game' ? {
-      status: checkingLiveMatch ? 'checking' : liveMatch?.status || 'idle',
-      playerName: preferences.privacyMode ? undefined : liveMatch?.playerName || presenceName,
-      mode: liveMatch?.mode,
-      elapsed: liveMatch?.elapsed,
-      checkedAt: liveMatch?.checkedAt,
-    } : undefined;
-    void api.updateDiscordPresence(snapshot.accounts.length, presenceName, presenceRank, presenceProfile?.stats?.rankIconRemoteUrl || presenceProfile?.stats?.rankIconUrl || '', liveGame);
-  }, [activeTab, preferences.privacyMode, checkingLiveMatch, liveMatch?.status, liveMatch?.playerName, liveMatch?.mode, liveMatch?.elapsed, liveMatch?.checkedAt, snapshot.accounts.length, profile?.inGameName, profile?.stats?.rank, profile?.stats?.rankIconRemoteUrl, profile?.stats?.rankIconUrl, currentProfile?.inGameName, currentProfile?.stats?.rank, currentProfile?.stats?.rankIconRemoteUrl, currentProfile?.stats?.rankIconUrl]);
+    const liveGame: DiscordLivePresence = presenceName ? {
+      status: presenceStatus, points: presencePoints, matchId, map, mode,
+      elapsed: liveMatch?.elapsed, checkedAt: liveMatch?.checkedAt, startedAt: visionGame?.startedAt,
+      hideCount: !preferences.discordShowCount, customLine: preferences.discordSecondLine,
+    } : { status: 'idle', hideCount: !preferences.discordShowCount };
+    void api.updateDiscordPresence(snapshot.accounts.length, presenceName, presenceRank, icon, liveGame);
+  }, [presenceName, presenceRank, presencePoints, presenceStatus, matchId, map, mode, icon, liveMatch?.elapsed,
+    liveMatch?.checkedAt, visionGame?.startedAt, snapshot.accounts.length, preferences.discordShowCount, preferences.discordSecondLine]);
+
 
   const toggleFavorite = async (account: SteamAccount, current?: RivalProfile) => {
     const next: RivalProfile = current
@@ -477,7 +494,7 @@ export function App() {
     finally { setQuickLaunching(''); }
   };
 
-  const checkLiveMatch = async (mode: 'check' | 'refresh' | 'restart' = 'check') => {
+  const checkLiveMatch = async (mode: 'check' | 'refresh' | 'restart' = 'check', background = false) => {
     if (!currentSession || !currentLiveUid) return;
     const request = ++liveRequest.current;
     setCheckingLiveMatch(true);
@@ -522,12 +539,13 @@ export function App() {
         if (usesRivalsVision) {
           setVisionLiveCheck({ snapshot: visionLiveSnapshot, message });
           setLiveSearchActive(false);
-        } else setToast(message);
+        } else if (!background) setToast(message);
       }
     } finally { if (request === liveRequest.current) setCheckingLiveMatch(false); }
   };
 
   useEffect(() => {
+    setTrackingPaused(false);
     liveRequest.current += 1;
     setCheckingLiveMatch(false);
     setLiveMatch(null);
@@ -535,9 +553,18 @@ export function App() {
   }, [currentSession?.steamId64, currentLiveUid, liveTransport, usesRivalsVision]);
 
   useEffect(() => {
-    if (!usesRivalsVision || !liveSearchActive || !currentLiveUid) return;
+    if (!usesRivalsVision || !(liveSearchActive || monitorMatch) || !currentLiveUid) return;
     return () => { void api.stopRivalsVisionLive?.(currentLiveUid).catch(() => undefined); };
-  }, [usesRivalsVision, liveSearchActive, currentSession?.steamId64, currentLiveUid]);
+  }, [usesRivalsVision, liveSearchActive || monitorMatch, currentSession?.steamId64, currentLiveUid]);
+
+  // Keep one provider request at a time. Manual searches and name reveals take priority.
+  useEffect(() => {
+    if (!monitorMatch || checkingLiveMatch || liveSearchActive || (!usesRivalsVision && resolvingHiddenLiveNames)) return;
+    const delay = Math.max(30_000, (visionLiveCheck?.retryAt ?? 0) - Date.now());
+    const timer = window.setTimeout(() => void checkLiveMatch('refresh', true), delay);
+    return () => window.clearTimeout(timer);
+  }, [monitorMatch, checkingLiveMatch, liveSearchActive, resolvingHiddenLiveNames, usesRivalsVision,
+    currentSession?.steamId64, currentLiveUid, visionLiveCheck, liveMatch?.checkedAt]);
 
   useEffect(() => {
     if (!liveSearchActive || checkingLiveMatch || !currentSession || !currentLiveUid || (usesRivalsVision && visionLiveSnapshot?.game)) return;
@@ -555,6 +582,7 @@ export function App() {
 
   const startLiveSearch = useCallback(() => {
     setRivalsVisionPreviewUid(null);
+    setTrackingPaused(false);
     setLiveSearchActive(true);
     setQuickCheckRequest((request) => request + 1);
   }, []);
@@ -577,6 +605,7 @@ export function App() {
   }, [quickCheckRequest, currentSession?.steamId64, currentLiveUid, liveTransport, usesRivalsVision]);
 
   const stopLiveSearch = () => {
+    setTrackingPaused(true);
     setLiveSearchActive(false);
     quickAccessLookup.current += 1;
     handledQuickCheck.current = quickCheckRequest;
@@ -1330,6 +1359,8 @@ function BrowserSupport({ compact = false }: { compact?: boolean }) {
 }
 
 function SettingsPage({ onChangelog, linux, extension, launcherSkip, updateStatus, preferences, onBack, onOpenDiscord, onRefreshExtension, onOpenExtensionFolder, onSetLauncherSkip, onSetPreference, onCheckUpdates, onInstallUpdate, onBackup }: { onChangelog: () => void; linux: boolean; extension: RivalsDataExtensionStatus; launcherSkip: LauncherSkipStatus; updateStatus: AppUpdateStatus; preferences: AppPreferences; onBack: () => void; onOpenDiscord: () => Promise<void>; onRefreshExtension: () => Promise<void>; onOpenExtensionFolder: () => Promise<void>; onSetLauncherSkip: (enabled: boolean) => Promise<void>; onSetPreference: <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => Promise<void>; onCheckUpdates: () => Promise<void>; onInstallUpdate: () => Promise<void>; onBackup: () => void }) {
+  const [statusDraft, setStatusDraft] = useState(preferences.discordSecondLine);
+  useEffect(() => setStatusDraft(preferences.discordSecondLine), [preferences.discordSecondLine]);
   const [protectedFile, setProtectedFile] = useState<boolean>();
   const [changingProtection, setChangingProtection] = useState(false);
   const [protectionError, setProtectionError] = useState('');
@@ -1391,7 +1422,15 @@ function SettingsPage({ onChangelog, linux, extension, launcherSkip, updateStatu
     <div className="integration-block">
       <div className="integration-heading"><Radio size={16} /><div><b>Discord Rich Presence</b><span>Show your Rival Shift activity and selected player in Discord</span></div><i className={preferences.discordRichPresence ? 'ok' : ''} /></div>
       <label className="toggle-row integration-toggle"><div><b>Enable Discord Rich Presence</b><span>{preferences.discordRichPresence ? 'Active while Rival Shift is running; Discord reconnects automatically.' : 'Off — Rival Shift is not sharing activity with Discord.'}</span></div><input type="checkbox" checked={preferences.discordRichPresence} onChange={(event) => void onSetPreference('discordRichPresence', event.target.checked)} /><i /></label>
-      <div className="privacy-note"><ShieldCheck size={16} /><span>Only cached Marvel Rivals player data is shared. Steam usernames are never used as a fallback.</span></div>
+      <label className="toggle-row integration-toggle"><div><b>Show account count</b><span>Include your account count on Discord, even in privacy mode.</span></div><input type="checkbox" checked={preferences.discordShowCount} onChange={(event) => void onSetPreference('discordShowCount', event.target.checked)} /><i /></label>
+      <form className="presence-line" onSubmit={(event) => { event.preventDefault(); void onSetPreference('discordSecondLine', statusDraft.trim()); }}>
+        <label htmlFor="presence-line">Custom second line</label>
+        <input id="presence-line" maxLength={100} value={statusDraft} placeholder="Automatic activity and match details" onChange={event => setStatusDraft(event.target.value)} />
+        <button className="primary-button compact" disabled={statusDraft.trim() === preferences.discordSecondLine}>Save</button>
+        <button type="button" className="secondary-button compact" onClick={() => { setStatusDraft(''); void onSetPreference('discordSecondLine', ''); }}>Reset</button>
+        <small>Replaces automatic activity, including live match details. Privacy mode hides this text.</small>
+      </form>
+      <div className="privacy-note"><ShieldCheck size={16} /><span>Live status follows the linked Steam session across tabs. Privacy mode hides your name, rank and match. Steam usernames are never shared.</span></div>
       <button type="button" className="discord-community-card" onClick={() => void onOpenDiscord()}>
         <span className="discord-community-mark"><DiscordMark size={22} /></span>
         <span className="discord-community-copy"><small>RIVAL SHIFT COMMUNITY</small><b>Join the conversation</b><span>Get release news, share feedback, and meet other players.</span></span>

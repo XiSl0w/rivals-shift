@@ -1967,3 +1967,10 @@ dialog.vision-notice .primary-button { margin-left: auto; }
   .account-card-overview { gap: 10px; }
   .accounts-home-pane :is(.card-remove, .card-group, .card-open-stats, .account-quick-launch) { height: 34px; }
 }
+
+.presence-line {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:16px;margin-top:12px;border:1px solid var(--line);border-radius:13px;font-size:11px;}
+.presence-line label,.presence-line small {grid-column:1/-1;}
+.presence-line label {font-weight:700;}
+.presence-line small {color:var(--muted);font-size:10px;}
+.presence-line input {min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.16);color:inherit;font:inherit;}
+.presence-line input:focus {outline:2px solid var(--accent);}

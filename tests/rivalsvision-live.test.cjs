@@ -4,6 +4,11 @@ const { parseRivalsVisionLiveSnapshot, parseRivalsVisionLiveUpdate, hasHiddenRiv
 const { suggestRivalsVisionBans } = require('../src/rivalsvision-ban-advice.ts');
 
 const uid = '1073598466';
+test('RivalsVision supplies the map and match start independently of capture time', () => {
+  const { game } = parseRivalsVisionLiveSnapshot({ ...payload, game: { ...payload.game, start_time: 1796454700 } }, uid);
+  assert.equal(game.startedAt, new Date(1796454700000).toISOString());
+  assert.equal(game.map, 'Arakko');
+});
 const hero = { name: 'Psylocke', image: '/static/game/psylocke.webp' };
 const hela = { name: 'Hela' };
 const payload = {

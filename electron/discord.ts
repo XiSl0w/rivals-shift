@@ -19,51 +19,50 @@ const DISCORD_RANK_ICON_URLS: Record<string, string> = {
 };
 
 export function discordRankIconUrl(rank: string, fallbackUrl = ''): string | undefined {
-  const tier = rank.trim().replace(/\s+[123]$/i, '').toLowerCase();
+  const tier = rank.trim().replace(/\s+(?:[123]|I{1,3})$/i, '').toLowerCase();
   return DISCORD_RANK_ICON_URLS[tier] ?? (/^https:\/\//i.test(fallbackUrl) ? fallbackUrl : undefined);
 }
 
 export function discordPresenceStartedAt(fallback: Date, liveGame?: DiscordLivePresence): Date {
-  if (liveGame?.status !== 'in-game' || !liveGame.elapsed || !liveGame.checkedAt) return fallback;
+  if (liveGame?.status !== 'in-game') return fallback;
+  const start = Date.parse(liveGame.startedAt || '');
+  if (Number.isFinite(start) && start > 0 && start <= Date.now()) return new Date(start);
+  if (!liveGame.elapsed || !liveGame.checkedAt) return fallback;
   const parts = liveGame.elapsed.split(':').map(Number);
   if ((parts.length !== 2 && parts.length !== 3) || parts.some((part) => !Number.isFinite(part) || part < 0)) return fallback;
   const seconds = parts.reduce((total, part) => total * 60 + part, 0);
   const checkedAt = Date.parse(liveGame.checkedAt);
-  return Number.isFinite(checkedAt) ? new Date(checkedAt - seconds * 1000) : fallback;
+  const timestamp = checkedAt - seconds * 1000;
+  return Number.isFinite(timestamp) && timestamp > 0 ? new Date(timestamp) : fallback;
 }
 
 export function buildDiscordActivity(accountCount: number, selectedName: string, startedAt: Date, rank = '', rankIconUrl = '', liveGame?: DiscordLivePresence) {
-  const hasPlayerData = Boolean(selectedName && rank);
-  const accountLabel = `${accountCount} account${accountCount === 1 ? '' : 's'}`;
-  // Browser-scraped source URLs may require session cookies and render as a
-  // question mark in Discord. Use public tier artwork for all known ranks.
-  const publicRankIconUrl = discordRankIconUrl(rank, rankIconUrl);
-  let details = hasPlayerData ? `Active player · ${selectedName}` : 'Marvel Rivals command center';
-  let state = hasPlayerData ? `${rank} · ${accountLabel} ready` : `${accountLabel} ready to shift`;
-  if (liveGame) {
-    const player = liveGame.playerName?.trim() || selectedName || 'current player';
-    if (liveGame.status === 'checking') {
-      details = `Scanning for ${player}`;
-      state = 'Searching for a live match…';
-    } else if (liveGame.status === 'in-game') {
-      details = `Live match · ${player}`;
-      state = [liveGame.mode || 'Match in progress', rank || 'In progress'].join(' · ');
-    } else if (liveGame.status === 'offline') {
-      details = `Watching ${player}`;
-      state = 'No active match · Standing by';
-    } else {
-      details = 'Live match radar';
-      state = `Ready to scan ${player}`;
-    }
+  const identified = Boolean(selectedName && rank);
+  const count = accountCount === 1 ? '1 Account' : `${accountCount} Accounts`;
+  const showCount = !liveGame?.hideCount;
+  const points = liveGame?.points;
+  const rating = Number.isFinite(points) && rank !== 'Unranked' ? `${rank} · ${points} RS` : rank;
+  const publicRankIconUrl = identified ? discordRankIconUrl(rank, rankIconUrl) : undefined;
+  const details = identified ? `${selectedName} · ${rating}` : 'Marvel Rivals Accounts Manager';
+  let state = showCount ? `${count} Ready To Shift` : 'Ready To Shift';
+  if (identified) {
+    state = showCount ? `Managing ${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}` : 'Managing accounts';
+    if (liveGame?.status === 'checking') state = 'Looking for a live match…';
+    if (liveGame?.status === 'offline') state = 'Waiting for the next match';
+    if (liveGame?.status === 'in-game') state = [liveGame.mode, liveGame.map].filter(Boolean).join(' · ') || 'Match in progress';
+    state = liveGame?.customLine?.trim() || state;
   }
   return {
     details,
     state,
-    startTimestamp: discordPresenceStartedAt(startedAt, liveGame),
+    startTimestamp: identified ? discordPresenceStartedAt(startedAt, liveGame) : startedAt,
     largeImageKey: DISCORD_ICON_URL,
-    largeImageText: 'Rival Shift · Marvel Rivals command center',
-    ...(publicRankIconUrl ? { smallImageKey: publicRankIconUrl, smallImageText: `${rank} · Competitive` } : {}),
-    buttons: [{ label: 'Get Rivalshift', url: RIVAL_SHIFT_WEBSITE_URL }],
+    largeImageText: 'Rival Shift · Marvel Rivals Companion',
+    ...(publicRankIconUrl ? { smallImageKey: publicRankIconUrl, smallImageText: rating } : {}),
+    buttons: [
+      { label: 'Get Rival Shift', url: RIVAL_SHIFT_WEBSITE_URL },
+      { label: 'Join Discord', url: 'https://discord.gg/dae6UVsgJM' },
+    ],
     instance: false,
   };
 }
@@ -168,6 +167,12 @@ export class DiscordPresence {
     this.selectedName = selectedName.trim();
     this.rank = rank.trim();
     this.rankIconUrl = rankIconUrl.trim();
+    if (liveGame?.status === 'in-game' && selectedName && rank) {
+      const previous = this.liveGame;
+      const sameMatch = previous?.status === 'in-game' && previous.matchId === liveGame.matchId;
+      const fallback = sameMatch && previous.startedAt ? new Date(previous.startedAt) : new Date();
+      liveGame = { ...liveGame, startedAt: discordPresenceStartedAt(fallback, liveGame).toISOString() };
+    }
     this.liveGame = liveGame;
     await this.updateActivity();
   }

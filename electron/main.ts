@@ -566,6 +566,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     if ((args.key === 'discordRichPresence' || args.key === 'quickSwitchShortcut' || args.key === 'matchNotifications' || args.key === 'backgroundMonitoring' || args.key === 'skipLauncher' || args.key === 'directLaunchReminder' || args.key === 'autoUpdates') && typeof args.value !== 'boolean') throw new Error('This preference must be on or off.');
     if (args.key === 'quickAccessShortcut' && (typeof args.value !== 'string' || !args.value.trim())) throw new Error('Enter a valid keyboard shortcut.');
     if (args.key === 'closeAction' && !['ask', 'tray', 'quit'].includes(String(args.value))) throw new Error('Choose a valid close behavior.');
+    if (args.key === 'discordSecondLine' && (typeof args.value !== 'string' || args.value.length > 100 || /[\r\n]/.test(args.value))) throw new Error('Use a single line of up to 100 characters.');
     if (args.key === 'startupMode' && !['window', 'tray', 'off'].includes(String(args.value))) throw new Error('Choose a valid startup behavior.');
     if (args.key === 'rivalsDataMode' && args.value !== 'extension' && args.value !== 'api' && args.value !== 'rivalsvision') throw new Error('Choose a valid Rivals Data connection.');
     if (args.key === 'theme' && !['nebula', 'tide', 'ember', 'verdant'].includes(String(args.value))) throw new Error('Choose a valid theme preset.');
