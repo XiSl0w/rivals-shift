@@ -28,7 +28,8 @@ test('Discord activity shows the viewed account, rank, and public rank badge', (
   assert.equal(activity.smallImageKey, 'https://rivalsdata.com/assets/ranks/celestial.webp');
   assert.equal(activity.smallImageText, 'Celestial 2 · Competitive');
   assert.equal(activity.largeImageText, 'Rival Shift · Marvel Rivals command center');
-  assert.equal(activity.largeImageKey, undefined);
+  assert.equal(activity.largeImageKey, 'https://raw.githubusercontent.com/XiSl0w/rivals-shift/private-source/build/discord-rs.png');
+  assert.ok(fs.existsSync(path.join(__dirname, '../build/discord-rs.png')));
   assert.deepEqual(activity.buttons, [{ label: 'Get Rivalshift', url: 'https://rivalshift.xislow.dev' }]);
   assert.equal(activity.buttons[0].url, RIVAL_SHIFT_WEBSITE_URL);
   assert.equal(buildDiscordActivity(4, 'name', new Date(), 'Diamond 1', 'data:image/webp;base64,rank').smallImageKey, 'https://rivalsdata.com/assets/ranks/diamond.webp');
